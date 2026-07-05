@@ -4,6 +4,7 @@
 #include <immer/detail/hamts/champ.hpp>
 #include <immer/detail/hamts/champ_iterator.hpp>
 #include <immer/memory_policy.hpp>
+#include <immer/table_key_fn.hpp>
 #include <type_traits>
 
 namespace immer {
@@ -15,49 +16,6 @@ template <typename T,
           typename MemoryPolicy,
           detail::hamts::bits_t B>
 class table_transient;
-
-/*!
- * Function template to get the key in `immer::table_key_fn`.
- * It assumes the key is `id` class member.
- */
-template <typename T>
-auto get_table_key(T const& x) -> decltype(x.id)
-{
-    return x.id;
-}
-
-/*!
- * Function template to set the key in `immer::table_key_fn`.
- * It assumes the key is `id` class member.
- */
-template <typename T, typename K>
-auto set_table_key(T x, K&& k) -> T
-{
-    x.id = std::forward<K>(k);
-    return x;
-}
-
-/*!
- * Default value for `KeyFn` in `immer::table`.
- * It assumes the key is `id` class member.
- */
-struct table_key_fn
-{
-    template <typename T>
-    decltype(auto) operator()(T&& x) const
-    {
-        return get_table_key(std::forward<T>(x));
-    }
-
-    template <typename T, typename K>
-    auto operator()(T&& x, K&& k) const
-    {
-        return set_table_key(std::forward<T>(x), std::forward<K>(k));
-    }
-};
-
-template <typename KeyFn, typename T>
-using table_key_t = std::decay_t<decltype(KeyFn{}(std::declval<T>()))>;
 
 /*!
  * Immutable unordered set of values of type `T`. Values are indexed via
