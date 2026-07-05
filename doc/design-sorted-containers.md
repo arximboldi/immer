@@ -246,7 +246,12 @@ function.
   rbts/hamts) and the root is published last.  Transient in-place
   paths require `std::is_nothrow_move_constructible<T>` (otherwise
   they fall back to the copying path), so a throwing element copy can
-  never corrupt a node in place.
+  never corrupt a node in place.  This extends to the *structural*
+  in-place paths (donation and splits, cf. §5): a donation stages its
+  separator copy before mutating anything, and a node splits in place
+  only when its parent promised beforehand that the attach cannot
+  throw — the only throwing step left, allocating the right sibling,
+  happens before any mutation.
 - **Thread safety.** As the rest of the library: immutable values are
   freely shareable; the default memory policy uses thread-safe
   refcounts; transients are single-owner.
@@ -696,12 +701,14 @@ Numbers from `benchmark/sorted-set` (nonius, GCC 14, `-O3`,
 `N = 100000` random `unsigned`, this development machine), and fill
 statistics at 10⁶ elements:
 
-- **Fill rates**: random insertion converges to **70.0%** (the
-  classical ln 2 ≈ 0.69), `from_sorted` packs to 100%.  *Sequential*
-  insertion degrades to 53% because the rightmost leaf always splits
-  evenly; an append-biased split is an easy future improvement, and
-  `from_range` already routes sorted input through the packed
-  builder.
+- **Fill rates**: random insertion through the plain persistent path
+  converges to **70.0%** (the classical ln 2 ≈ 0.69) and `from_sorted`
+  packs to 100%.  *Sequential* insertion used to degrade to 53%
+  because the rightmost leaf always splits evenly; sibling donation
+  (below) has since retired that problem — transient batches now
+  reach **85%** on random input and **100%** on sorted input, and
+  `from_range` routes already-sorted input through the packed builder
+  anyway.
 - **Memory**: at 70% fill and 8-byte pairs, 13.3 B/element including
   all node overhead; scaling to the 16-byte example above yields
   ≈ 25 B/element, matching the estimate.
@@ -744,6 +751,55 @@ statistics at 10⁶ elements:
   (1.5 ms) while leaving both inputs intact.  For short string keys
   lookups match absl (20.9 vs 21.7 ms) and transient insertion trails
   it ~1.4× (comparison- and allocation-dominated).
+- An instruction-level comparison against absl attributed its
+  remaining insert advantage to features it does not pay for (atomic
+  reference counts, the order-statistics augmentation, the ownership
+  checks of transience) plus two adoptable techniques measured and
+  integrated below; with the feature taxes compiled out, this tree
+  executes *fewer* instructions per insert than absl.
+
+### Insertion rebalancing (donation and in-place splits, 2026-07-05)
+
+Two techniques from mutable B-tree engineering, adapted to the
+persistent setting and applied to the transient insert path
+(controlled A/B numbers, same harness and machine, 10⁵ random
+`unsigned`, `B = BL = 5` unless noted):
+
+- **Sibling donation before splitting** (cf. absl's
+  `rebalance_or_split`): a full leaf first moves part of itself into
+  a mutable non-full sibling.  Leaf fill rises from ln 2 to **85.3%**
+  on random input and to **100%** on sequential input (the rightmost
+  leaf packs its left neighbour full before splitting), shrinking
+  transient-built trees by 17–47%.  Reads follow the locality:
+  lookups −7%, iteration −35%.  The write-side cost is the donation
+  moves themselves: neutral-to-slightly-negative for small keys
+  (−3% to +6% across policies and widths) and +10–20% for short
+  strings, where each donated element is a 32-byte move.  Donation
+  applies whenever value and key moves are nothrow
+  (`inplace_donate`); the separator copy is staged before any
+  mutation, so throwing key copies (e.g. strings) keep the strong
+  guarantee.
+- **In-place splits for owned nodes**: when the parent has spare
+  capacity and key derivation is nothrow (`inplace_split`), a full
+  owned leaf keeps itself as the left half, allocates only the fresh
+  right sibling, and the parent absorbs the (separator, child) pair
+  in place.  Splits stop copying values and stop touching children
+  refcounts.  Allocation traffic of a 10⁵ transient batch drops
+  **13.7k → 4.1k allocations** (−70%) and **9.1k → 0.3k frees**
+  (−97%); total bytes allocated −81%.  Build time −3% random, −26%
+  sequential.  The exception story is by construction: the parent's
+  nothrow promise is threaded down the descent, the root always
+  splits by copying, and the only throwing step happens before any
+  mutation.
+- Both paths degrade gracefully: shared siblings/nodes, throwing
+  moves, or throwing key copies (for `inplace_split`, e.g.
+  string-keyed containers) simply fall back to the previous copying
+  paths, which remain fully exercised by the shared-structure tests.
+- **Backlog**: donation at inner levels (inner fill on sequential
+  input is still ~53%); in-place splits for inner nodes (the
+  remaining ~7% of copy-splits) and for throwing-copy keys (stage
+  the separator at the leaf before mutating); tuning the donation
+  amount for wide value types (absl's position-aware `to_move`).
 
 ## 6. Integration plan
 
