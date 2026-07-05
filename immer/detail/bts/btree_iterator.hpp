@@ -99,6 +99,21 @@ struct btree_iterator
         cur_ = p->values() + i;
     }
 
+    // number of elements before the current position; the size of
+    // the tree when this is the end iterator
+    size_t index() const
+    {
+        if (!cur_) {
+            auto r = path_[0];
+            return depth_ > 0u ? r->sizes()[r->count() - 1u] : r->count();
+        }
+        auto acc = size_t{0};
+        for (auto l = count_t{0}; l < depth_; ++l)
+            if (off_[l] > 0u)
+                acc += path_[l]->sizes()[off_[l] - 1u];
+        return acc + static_cast<size_t>(cur_ - path_[depth_]->values());
+    }
+
 private:
     friend iterator_core_access;
 

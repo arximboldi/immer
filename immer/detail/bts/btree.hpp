@@ -1428,6 +1428,342 @@ struct btree
         return acc + leaf_index(p, k);
     }
 
+    struct project_ptr_fn
+    {
+        const T* operator()(const T& v) const noexcept { return &v; }
+    };
+
+    template <typename Key>
+    const T* find_ptr(const Key& k) const
+    {
+        return get<project_ptr_fn, detail::constantly<const T*, nullptr>>(k);
+    }
+
+    // key of the entry with `pos` entries before it; requires
+    // `pos < size`
+    decltype(auto) key_at(size_t pos) const
+    {
+        auto p     = root;
+        auto level = depth;
+        while (level > 0u) {
+            auto sizes = p->sizes();
+            auto idx   = count_t{0};
+            while (sizes[idx] <= pos)
+                ++idx;
+            pos -= idx > 0u ? sizes[idx - 1u] : 0u;
+            p = p->children()[idx];
+            --level;
+        }
+        return KeyFn{}(p->values()[pos]);
+    }
+
+    const T& back() const
+    {
+        auto p     = root;
+        auto level = depth;
+        while (level > 0u) {
+            p = p->children()[p->count() - 1u];
+            --level;
+        }
+        return p->values()[p->count() - 1u];
+    }
+
+    // all the keys of `a` come before all the keys of `b`
+    static bool before(const btree& a, const btree& b)
+    {
+        return Compare{}(KeyFn{}(a.back()), first_key(b.root, b.depth));
+    }
+
+    static btree join_disjoint(const btree& l, const btree& r)
+    {
+        if (l.size == 0u)
+            return r;
+        if (r.size == 0u)
+            return l;
+        l.root->inc();
+        r.root->inc();
+        auto res = join(l.root, l.depth, r.root, r.depth);
+        return btree{res.node, l.size + r.size, res.depth};
+    }
+
+    // when trees get small, set operations degrade to elementwise
+    // manipulation
+    constexpr static size_t algebra_threshold = branches<BL>;
+
+    // union of both trees, where `resolve` combines the elements of
+    // equivalent keys, receiving this tree's one as its first
+    // argument; the identity shortcut may only be enabled when
+    // `resolve` returns its second argument
+    template <bool UseIdentity, typename Resolve>
+    static btree do_union(btree a, btree b, Resolve& resolve)
+    {
+        if (a.size == 0u)
+            return b;
+        if (b.size == 0u)
+            return a;
+        if (UseIdentity && a.root == b.root)
+            return b;
+        if (before(a, b))
+            return join_disjoint(a, b);
+        if (before(b, a))
+            return join_disjoint(b, a);
+        if (a.size <= algebra_threshold) {
+            auto r = b;
+            a.for_each_chunk([&](const T* fst, const T* lst) {
+                for (; fst != lst; ++fst) {
+                    auto p = r.find_ptr(KeyFn{}(*fst));
+                    r      = r.add(p ? resolve(*fst, *p) : *fst);
+                }
+            });
+            return r;
+        }
+        if (b.size <= algebra_threshold) {
+            auto r = a;
+            b.for_each_chunk([&](const T* fst, const T* lst) {
+                for (; fst != lst; ++fst) {
+                    auto p = r.find_ptr(KeyFn{}(*fst));
+                    r      = r.add(p ? resolve(*p, *fst) : *fst);
+                }
+            });
+            return r;
+        }
+        auto& larger = a.size >= b.size ? a : b;
+        auto k       = key_t{larger.key_at(larger.size / 2u)};
+        auto as      = a.split(k);
+        auto bs      = b.split(k);
+        auto l       = do_union<UseIdentity>(as.first, bs.first, resolve);
+        auto r       = do_union<UseIdentity>(as.second, bs.second, resolve);
+        return join_disjoint(l, r);
+    }
+
+    // intersection of both trees, keeping the elements of this tree
+    static btree do_intersect(btree a, btree b)
+    {
+        if (a.size == 0u || b.size == 0u)
+            return empty();
+        if (a.root == b.root)
+            return a;
+        if (before(a, b) || before(b, a))
+            return empty();
+        if (a.size <= algebra_threshold || b.size <= algebra_threshold) {
+            auto small_is_a = a.size <= algebra_threshold;
+            auto& small_    = small_is_a ? a : b;
+            auto& large_    = small_is_a ? b : a;
+            auto e          = owner_t{};
+            auto r          = btree{empty()};
+            small_.for_each_chunk([&](const T* fst, const T* lst) {
+                for (; fst != lst; ++fst) {
+                    auto p = large_.find_ptr(KeyFn{}(*fst));
+                    if (p)
+                        r.add_mut(e, small_is_a ? *fst : *p);
+                }
+            });
+            return r;
+        }
+        auto& larger = a.size >= b.size ? a : b;
+        auto k       = key_t{larger.key_at(larger.size / 2u)};
+        auto as      = a.split(k);
+        auto bs      = b.split(k);
+        auto l       = do_intersect(as.first, bs.first);
+        auto r       = do_intersect(as.second, bs.second);
+        return join_disjoint(l, r);
+    }
+
+    // elements of `a` whose key is not in `b`
+    static btree do_difference(btree a, btree b)
+    {
+        if (a.size == 0u)
+            return empty();
+        if (b.size == 0u)
+            return a;
+        if (a.root == b.root)
+            return empty();
+        if (before(a, b) || before(b, a))
+            return a;
+        if (b.size <= algebra_threshold) {
+            auto r = a;
+            b.for_each_chunk([&](const T* fst, const T* lst) {
+                for (; fst != lst; ++fst)
+                    r = r.sub(KeyFn{}(*fst));
+            });
+            return r;
+        }
+        if (a.size <= algebra_threshold) {
+            auto e = owner_t{};
+            auto r = btree{empty()};
+            a.for_each_chunk([&](const T* fst, const T* lst) {
+                for (; fst != lst; ++fst)
+                    if (!b.find_ptr(KeyFn{}(*fst)))
+                        r.add_mut(e, *fst);
+            });
+            return r;
+        }
+        auto& larger = a.size >= b.size ? a : b;
+        auto k       = key_t{larger.key_at(larger.size / 2u)};
+        auto as      = a.split(k);
+        auto bs      = b.split(k);
+        auto l       = do_difference(as.first, bs.first);
+        auto r       = do_difference(as.second, bs.second);
+        return join_disjoint(l, r);
+    }
+
+    template <typename Resolve>
+    btree union_resolve(const btree& other, Resolve&& resolve) const
+    {
+        return do_union<false>(*this, other, resolve);
+    }
+
+    btree union_keep_other(const btree& other) const
+    {
+        auto resolve = [](const T&, const T& b) -> const T& { return b; };
+        return do_union<true>(*this, other, resolve);
+    }
+
+    btree intersect(const btree& other) const
+    {
+        return do_intersect(*this, other);
+    }
+
+    btree difference(const btree& other) const
+    {
+        return do_difference(*this, other);
+    }
+
+    // a lightweight walker used by the dual traversals of `diff` and
+    // `equals`
+    struct cursor
+    {
+        const node_t* path[max_depth<B> + 1u];
+        count_t off[max_depth<B> + 1u];
+        count_t pos;
+        count_t depth;
+        bool done_;
+
+        cursor(const btree& t)
+            : pos{0}
+            , depth{t.depth}
+            , done_{t.size == 0u}
+        {
+            path[0] = t.root;
+            for (auto l = count_t{0}; l < depth; ++l) {
+                off[l]       = 0u;
+                path[l + 1u] = path[l]->children()[0];
+            }
+        }
+
+        const T& current() const { return path[depth]->values()[pos]; }
+
+        void advance()
+        {
+            ++pos;
+            if (pos == path[depth]->count())
+                skip_from(depth);
+        }
+
+        // moves past the whole subtree at `level`
+        void skip_from(count_t level)
+        {
+            pos = 0u;
+            while (level > 0u) {
+                auto parent = path[level - 1u];
+                if (off[level - 1u] + 1u < parent->count()) {
+                    ++off[level - 1u];
+                    path[level] = parent->children()[off[level - 1u]];
+                    for (auto l = level; l < depth; ++l) {
+                        off[l]       = 0u;
+                        path[l + 1u] = path[l]->children()[0];
+                    }
+                    return;
+                }
+                --level;
+            }
+            done_ = true;
+        }
+
+        // height of the subtree that starts exactly at the current
+        // position
+        count_t aligned_height() const
+        {
+            auto h = count_t{0};
+            while (h < depth && off[depth - h - 1u] == 0u)
+                ++h;
+            return h;
+        }
+    };
+
+    // skips the tallest subtree shared by both cursors, if any
+    static bool skip_shared(cursor& a, cursor& b)
+    {
+        if (a.pos != 0u || b.pos != 0u)
+            return false;
+        auto ha = a.aligned_height();
+        auto hb = b.aligned_height();
+        auto h  = ha < hb ? ha : hb;
+        for (auto i = h + 1u; i-- > 0u;) {
+            if (a.path[a.depth - i] == b.path[b.depth - i]) {
+                a.skip_from(a.depth - i);
+                b.skip_from(b.depth - i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    template <typename EqualValue>
+    bool equals(const btree& other) const
+    {
+        if (root == other.root)
+            return true;
+        if (size != other.size)
+            return false;
+        auto a = cursor{*this};
+        auto b = cursor{other};
+        while (!a.done_ && !b.done_) {
+            if (skip_shared(a, b))
+                continue;
+            if (!EqualValue{}(a.current(), b.current()))
+                return false;
+            a.advance();
+            b.advance();
+        }
+        return true;
+    }
+
+    // notifies `differ` of the differences between this tree and
+    // `new_`, in ascending key order, skipping shared subtrees
+    template <typename Equal, typename Differ>
+    void diff(const btree& new_, Differ&& differ) const
+    {
+        auto a = cursor{*this};
+        auto b = cursor{new_};
+        while (!a.done_ && !b.done_) {
+            if (skip_shared(a, b))
+                continue;
+            auto& va = a.current();
+            auto& vb = b.current();
+            if (Compare{}(KeyFn{}(va), KeyFn{}(vb))) {
+                differ.removed(va);
+                a.advance();
+            } else if (Compare{}(KeyFn{}(vb), KeyFn{}(va))) {
+                differ.added(vb);
+                b.advance();
+            } else {
+                if (!Equal{}(va, vb))
+                    differ.changed(va, vb);
+                a.advance();
+                b.advance();
+            }
+        }
+        while (!a.done_) {
+            differ.removed(a.current());
+            a.advance();
+        }
+        while (!b.done_) {
+            differ.added(b.current());
+            b.advance();
+        }
+    }
+
     bool check_tree() const
     {
         auto ok = true;
