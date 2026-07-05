@@ -15,8 +15,11 @@
 
 #include <cassert>
 #include <cstddef>
+#include <iterator>
+#include <limits>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace immer {
 namespace detail {
@@ -86,14 +89,17 @@ struct btree
 
     static btree empty() { return {empty_root(), 0u, 0u}; }
 
+    // subtree sizes are tracked in local_size_t, which bounds the
+    // number of elements a tree can hold
+    constexpr static size_t max_size()
+    {
+        return std::numeric_limits<local_size_t>::max();
+    }
+
     template <typename U>
     static auto from_initializer_list(std::initializer_list<U> values)
     {
-        auto e      = owner_t{};
-        auto result = btree{empty()};
-        for (auto&& v : values)
-            result.add_mut(e, v);
-        return result;
+        return from_range(values.begin(), values.end());
     }
 
     template <typename Iter,
@@ -101,11 +107,140 @@ struct btree
               std::enable_if_t<compatible_sentinel_v<Iter, Sent>, bool> = true>
     static auto from_range(Iter first, Sent last)
     {
+        return from_range_impl(
+            first,
+            last,
+            typename std::iterator_traits<Iter>::iterator_category{});
+    }
+
+    template <typename Iter, typename Sent>
+    static btree from_range_impl(Iter first, Sent last, std::input_iterator_tag)
+    {
         auto e      = owner_t{};
         auto result = btree{empty()};
         for (; first != last; ++first)
             result.add_mut(e, *first);
         return result;
+    }
+
+    template <typename Iter, typename Sent>
+    static btree
+    from_range_impl(Iter first, Sent last, std::forward_iterator_tag)
+    {
+        if (is_sorted_unique(first, last))
+            return from_sorted(first, last);
+        return from_range_impl(first, last, std::input_iterator_tag{});
+    }
+
+    template <typename Iter, typename Sent>
+    static bool is_sorted_unique(Iter first, Sent last)
+    {
+        if (first == last)
+            return true;
+        auto prev = first;
+        auto it   = first;
+        for (++it; it != last; ++it, ++prev)
+            if (!Compare{}(KeyFn{}(*prev), KeyFn{}(*it)))
+                return false;
+        return true;
+    }
+
+    // builds a packed tree out of values strictly sorted by key
+    template <typename Iter, typename Sent>
+    static btree from_sorted(Iter first, Sent last)
+    {
+        auto n = static_cast<size_t>(detail::distance(first, last));
+        if (n == 0u)
+            return empty();
+        assert(n <= max_size());
+        // all chunks take `cap` elements, except the last two, which
+        // get redistributed so no chunk falls under `min`
+        auto plan = [](size_t total, size_t cap, size_t min) {
+            auto out = std::vector<size_t>{};
+            while (total > cap) {
+                out.push_back(cap);
+                total -= cap;
+            }
+            if (total < min && !out.empty()) {
+                auto combined = out.back() + total;
+                out.back()    = (combined + 1u) / 2u;
+                total         = combined / 2u;
+            }
+            out.push_back(total);
+            return out;
+        };
+        auto cur = std::vector<node_t*>{};
+        auto lvl = count_t{0};
+        {
+            auto sizes = plan(n, branches<BL>, min_branches<BL>);
+            cur.reserve(sizes.size());
+            IMMER_TRY {
+                auto it = first;
+                for (auto sz : sizes) {
+                    auto p     = node_t::make_leaf_n(static_cast<count_t>(sz));
+                    auto dst   = p->values();
+                    auto built = count_t{0};
+                    IMMER_TRY {
+                        for (; built < sz; ++built, ++it)
+                            new (dst + built) T{*it};
+                    }
+                    IMMER_CATCH (...) {
+                        detail::destroy_n(dst, built);
+                        node_t::deallocate_leaf(p);
+                        IMMER_RETHROW;
+                    }
+                    cur.push_back(p);
+                }
+            }
+            IMMER_CATCH (...) {
+                for (auto q : cur)
+                    if (q->dec())
+                        node_t::delete_deep(q, 0u);
+                IMMER_RETHROW;
+            }
+        }
+        while (cur.size() > 1u) {
+            auto sizes = plan(cur.size(), branches<B>, min_branches<B>);
+            auto next  = std::vector<node_t*>{};
+            next.reserve(sizes.size());
+            auto consumed = size_t{0};
+            IMMER_TRY {
+                for (auto sz : sizes) {
+                    auto p     = node_t::make_inner_n(static_cast<count_t>(sz));
+                    auto built = count_t{0};
+                    IMMER_TRY {
+                        for (; built + 1u < sz; ++built)
+                            new (p->keys() + built) key_t{
+                                first_key(cur[consumed + built + 1u], lvl)};
+                    }
+                    IMMER_CATCH (...) {
+                        detail::destroy_n(p->keys(), built);
+                        node_t::deallocate_inner(p);
+                        IMMER_RETHROW;
+                    }
+                    auto acc = local_size_t{0};
+                    for (auto j = count_t{0}; j < sz; ++j) {
+                        p->children()[j] = cur[consumed + j];
+                        acc += subtree_size(cur[consumed + j], lvl);
+                        p->sizes()[j] = acc;
+                    }
+                    consumed += sz;
+                    next.push_back(p);
+                }
+            }
+            IMMER_CATCH (...) {
+                for (auto q : next)
+                    if (q->dec())
+                        node_t::delete_deep(q, lvl + 1u);
+                for (auto i = consumed; i < cur.size(); ++i)
+                    if (cur[i]->dec())
+                        node_t::delete_deep(cur[i], lvl);
+                IMMER_RETHROW;
+            }
+            cur = std::move(next);
+            ++lvl;
+        }
+        return btree{cur[0], n, lvl};
     }
 
     btree(node_t* r, size_t sz, count_t d) noexcept
@@ -294,6 +429,7 @@ struct btree
 
     btree add(T v) const
     {
+        assert(size < max_size());
         auto added    = false;
         auto r        = do_add(root, depth, std::move(v), added);
         auto new_size = size + (added ? 1u : 0u);
@@ -337,7 +473,16 @@ struct btree
         }
         auto idx = inner_index(p, KeyFn{}(v));
         auto r   = do_add(p->children()[idx], level - 1u, std::move(v), added);
-        auto delta = static_cast<local_size_t>(added ? 1u : 0u);
+        return integrate(
+            p, level, idx, r, static_cast<local_size_t>(added ? 1u : 0u));
+    }
+
+    // rebuilds `p` replacing the child at `idx` with the result `r`
+    // of an operation over it that changed the element count below by
+    // `delta` (interpreted modulo the size type); consumes `r`
+    static add_result integrate(
+        node_t* p, count_t level, count_t idx, add_result r, local_size_t delta)
+    {
         if (!r.split) {
             IMMER_TRY {
                 return {node_t::copy_inner_replace(p, idx, r.node, delta),
@@ -379,6 +524,7 @@ struct btree
 
     void add_mut(edit_t e, T v)
     {
+        assert(size < max_size());
         auto added = false;
         auto r     = do_add_mut(e, root, depth, std::move(v), added);
         if (r.split) {
@@ -855,6 +1001,431 @@ struct btree
             if (old->dec())
                 node_t::delete_deep(old, depth);
         }
+    }
+
+    // a possibly empty tree under construction
+    struct tree_part
+    {
+        node_t* node; // nullptr when empty
+        count_t depth;
+        size_t size;
+    };
+
+    static void dispose_part(tree_part p)
+    {
+        if (p.node && p.node->dec())
+            node_t::delete_deep(p.node, p.depth);
+    }
+
+    static btree part_tree(tree_part p)
+    {
+        return p.node ? btree{p.node, p.size, p.depth} : empty();
+    }
+
+    struct join_result
+    {
+        node_t* node;
+        count_t depth;
+    };
+
+    static join_result grow_root(add_result res, count_t d)
+    {
+        if (!res.split)
+            return {res.node, d};
+        IMMER_TRY {
+            auto root_ = node_t::make_inner_2(res.node,
+                                              res.split,
+                                              first_key(res.split, d),
+                                              subtree_size(res.node, d),
+                                              subtree_size(res.split, d));
+            return {root_, d + 1u};
+        }
+        IMMER_CATCH (...) {
+            if (res.node->dec())
+                node_t::delete_deep(res.node, d);
+            if (res.split->dec())
+                node_t::delete_deep(res.split, d);
+            IMMER_RETHROW;
+        }
+    }
+
+    // concatenates two trees such that all the keys of `l` come
+    // before all the keys of `r`; consumes both, also when an
+    // exception escapes
+    static join_result join(node_t* l, count_t dl, node_t* r, count_t dr)
+    {
+        auto dispose = [](node_t* q, count_t d) {
+            if (q->dec())
+                node_t::delete_deep(q, d);
+        };
+        if (dl == dr) {
+            auto cap = dl == 0u ? branches<BL> : branches<B>;
+            auto mn  = dl == 0u ? min_branches<BL> : min_branches<B>;
+            if (l->count() + r->count() <= cap) {
+                auto merged = static_cast<node_t*>(nullptr);
+                IMMER_TRY {
+                    merged = dl == 0u
+                                 ? node_t::merge_leaves(l, r)
+                                 : node_t::merge_inners(l, r, first_key(r, dl));
+                }
+                IMMER_CATCH (...) {
+                    dispose(l, dl);
+                    dispose(r, dl);
+                    IMMER_RETHROW;
+                }
+                dispose(l, dl);
+                dispose(r, dl);
+                return {merged, dl};
+            }
+            if (l->count() < mn || r->count() < mn) {
+                auto lr = std::pair<node_t*, node_t*>{nullptr, nullptr};
+                IMMER_TRY {
+                    lr = dl == 0u
+                             ? node_t::balance_leaves(l, r)
+                             : node_t::balance_inners(l, r, first_key(r, dl));
+                }
+                IMMER_CATCH (...) {
+                    dispose(l, dl);
+                    dispose(r, dl);
+                    IMMER_RETHROW;
+                }
+                dispose(l, dl);
+                dispose(r, dl);
+                l = lr.first;
+                r = lr.second;
+            }
+            return grow_root({l, r}, dl);
+        }
+        if (dl > dr) {
+            auto added = subtree_size(r, dr);
+            auto res   = add_result{};
+            IMMER_TRY {
+                res = do_join_right(l, dl, r, dr, added);
+            }
+            IMMER_CATCH (...) {
+                dispose(l, dl); // `r` is consumed by do_join_right
+                IMMER_RETHROW;
+            }
+            dispose(l, dl);
+            return grow_root(res, dl);
+        }
+        {
+            auto added = subtree_size(l, dl);
+            auto res   = add_result{};
+            IMMER_TRY {
+                res = do_join_left(r, dr, l, dl, added);
+            }
+            IMMER_CATCH (...) {
+                dispose(r, dr); // `l` is consumed by do_join_left
+                IMMER_RETHROW;
+            }
+            dispose(r, dr);
+            return grow_root(res, dr);
+        }
+    }
+
+    // inserts the tree `r`, `dr` levels tall, as the rightmost
+    // descendant of `p`; path copies the right spine of `p` and
+    // consumes `r`, also when an exception escapes
+    static add_result do_join_right(
+        node_t* p, count_t level, node_t* r, count_t dr, local_size_t added)
+    {
+        auto idx = p->count() - 1u;
+        if (level == dr + 1u)
+            return join_attach(p, level, idx, nullptr, r, added);
+        auto res = do_join_right(p->children()[idx], level - 1u, r, dr, added);
+        return integrate(p, level, idx, res, added);
+    }
+
+    static add_result do_join_left(
+        node_t* p, count_t level, node_t* l, count_t dl, local_size_t added)
+    {
+        if (level == dl + 1u)
+            return join_attach(p, level, 0u, l, nullptr, added);
+        auto res = do_join_left(p->children()[0], level - 1u, l, dl, added);
+        return integrate(p, level, 0u, res, added);
+    }
+
+    // attaches the tree `l` (or `r`) as a new leftmost (or rightmost)
+    // child of `p`, repairing its fill against the adjacent child at
+    // `idx` when needed; consumes the attached tree, also when an
+    // exception escapes
+    static add_result join_attach(node_t* p,
+                                  count_t level,
+                                  count_t idx,
+                                  node_t* l,
+                                  node_t* r,
+                                  local_size_t added)
+    {
+        auto la      = level - 1u;
+        auto other   = p->children()[idx];
+        auto fresh   = l ? l : r;
+        auto mn      = la == 0u ? min_branches<BL> : min_branches<B>;
+        auto cap     = la == 0u ? branches<BL> : branches<B>;
+        auto dispose = [&](node_t* q) {
+            if (q->dec())
+                node_t::delete_deep(q, la);
+        };
+        if (fresh->count() < mn) {
+            auto lhs = l ? l : other;
+            auto rhs = l ? other : r;
+            if (other->count() + fresh->count() <= cap) {
+                auto merged = static_cast<node_t*>(nullptr);
+                IMMER_TRY {
+                    merged = la == 0u ? node_t::merge_leaves(lhs, rhs)
+                                      : node_t::merge_inners(
+                                            lhs, rhs, first_key(rhs, la));
+                }
+                IMMER_CATCH (...) {
+                    dispose(fresh);
+                    IMMER_RETHROW;
+                }
+                dispose(fresh);
+                IMMER_TRY {
+                    return {node_t::copy_inner_replace(p, idx, merged, added),
+                            nullptr};
+                }
+                IMMER_CATCH (...) {
+                    dispose(merged);
+                    IMMER_RETHROW;
+                }
+            }
+            auto lr = std::pair<node_t*, node_t*>{nullptr, nullptr};
+            IMMER_TRY {
+                lr = la == 0u
+                         ? node_t::balance_leaves(lhs, rhs)
+                         : node_t::balance_inners(lhs, rhs, first_key(rhs, la));
+            }
+            IMMER_CATCH (...) {
+                dispose(fresh);
+                IMMER_RETHROW;
+            }
+            dispose(fresh);
+            return integrate_pair(p, level, idx, lr, added);
+        }
+        other->inc();
+        auto lr = l ? std::pair<node_t*, node_t*>{l, other}
+                    : std::pair<node_t*, node_t*>{other, r};
+        return integrate_pair(p, level, idx, lr, added);
+    }
+
+    // rebuilds `p` replacing the child at `idx` with the two nodes of
+    // `lr`, after an operation below changed the element count by
+    // `added`; consumes them, also when an exception escapes
+    static add_result integrate_pair(node_t* p,
+                                     count_t level,
+                                     count_t idx,
+                                     std::pair<node_t*, node_t*> lr,
+                                     local_size_t added)
+    {
+        IMMER_TRY {
+            decltype(auto) sep = first_key(lr.second, level - 1u);
+            auto size_l        = subtree_size(lr.first, level - 1u);
+            if (p->count() < branches<B>)
+                return {node_t::copy_inner_insert_split(
+                            p, idx, lr.first, lr.second, sep, size_l, added),
+                        nullptr};
+            auto size_r = subtree_size(lr.second, level - 1u);
+            auto pr     = node_t::copy_inner_split_insert(
+                p, idx, lr.first, lr.second, sep, size_l, size_r);
+            return {pr.first, pr.second};
+        }
+        IMMER_CATCH (...) {
+            if (lr.first->dec())
+                node_t::delete_deep(lr.first, level - 1u);
+            if (lr.second->dec())
+                node_t::delete_deep(lr.second, level - 1u);
+            IMMER_RETHROW;
+        }
+    }
+
+    // prefix of `p` covering the children in positions [0, m)
+    static tree_part make_prefix(node_t* p, count_t m, count_t level)
+    {
+        if (m == 0u)
+            return {nullptr, 0u, 0u};
+        if (m == 1u) {
+            auto c = p->children()[0]->inc();
+            return {c, level - 1u, subtree_size(c, level - 1u)};
+        }
+        auto q = node_t::copy_inner_range(p, 0u, m);
+        return {q, level, subtree_size(q, level)};
+    }
+
+    // suffix of `p` covering the children in positions [from, count)
+    static tree_part make_suffix(node_t* p, count_t from, count_t level)
+    {
+        auto n = p->count();
+        if (from == n)
+            return {nullptr, 0u, 0u};
+        if (from + 1u == n) {
+            auto c = p->children()[from]->inc();
+            return {c, level - 1u, subtree_size(c, level - 1u)};
+        }
+        auto q = node_t::copy_inner_range(p, from, n);
+        return {q, level, subtree_size(q, level)};
+    }
+
+    // consumes both parts, also when an exception escapes
+    static tree_part join_parts(tree_part a, tree_part b)
+    {
+        if (!a.node)
+            return b;
+        if (!b.node)
+            return a;
+        auto r = join(a.node, a.depth, b.node, b.depth);
+        return {r.node, r.depth, a.size + b.size};
+    }
+
+    static std::pair<tree_part, tree_part> split_leaf(node_t* p, count_t idx)
+    {
+        auto n    = p->count();
+        auto left = tree_part{nullptr, 0u, 0u};
+        if (idx > 0u)
+            left = {node_t::copy_leaf_range(p, 0u, idx, idx), 0u, idx};
+        auto right = tree_part{nullptr, 0u, 0u};
+        if (idx < n) {
+            IMMER_TRY {
+                right = {node_t::copy_leaf_range(p, idx, n, n - idx),
+                         0u,
+                         static_cast<size_t>(n - idx)};
+            }
+            IMMER_CATCH (...) {
+                dispose_part(left);
+                IMMER_RETHROW;
+            }
+        }
+        return {left, right};
+    }
+
+    // joins the prefix and suffix of `p` around the child at `idx`
+    // with the two halves that the child was split into
+    static std::pair<tree_part, tree_part>
+    combine_split(node_t* p,
+                  count_t level,
+                  count_t idx,
+                  std::pair<tree_part, tree_part> sub)
+    {
+        auto pre = tree_part{};
+        IMMER_TRY {
+            pre = make_prefix(p, idx, level);
+        }
+        IMMER_CATCH (...) {
+            dispose_part(sub.first);
+            dispose_part(sub.second);
+            IMMER_RETHROW;
+        }
+        auto left = tree_part{};
+        IMMER_TRY {
+            left = join_parts(pre, sub.first);
+        }
+        IMMER_CATCH (...) {
+            dispose_part(sub.second);
+            IMMER_RETHROW;
+        }
+        auto suf = tree_part{};
+        IMMER_TRY {
+            suf = make_suffix(p, idx + 1u, level);
+        }
+        IMMER_CATCH (...) {
+            dispose_part(left);
+            dispose_part(sub.second);
+            IMMER_RETHROW;
+        }
+        IMMER_TRY {
+            auto right = join_parts(sub.second, suf);
+            return {left, right};
+        }
+        IMMER_CATCH (...) {
+            dispose_part(left);
+            IMMER_RETHROW;
+        }
+    }
+
+    template <typename Key>
+    static std::pair<tree_part, tree_part>
+    do_split(node_t* p, count_t level, const Key& k)
+    {
+        if (level == 0u)
+            return split_leaf(p, leaf_index(p, k));
+        auto idx = inner_index(p, k);
+        auto sub = do_split(p->children()[idx], level - 1u, k);
+        return combine_split(p, level, idx, sub);
+    }
+
+    static std::pair<tree_part, tree_part>
+    do_split_rank(node_t* p, count_t level, size_t pos)
+    {
+        if (level == 0u)
+            return split_leaf(p, static_cast<count_t>(pos));
+        auto sizes = p->sizes();
+        auto idx   = count_t{0};
+        while (sizes[idx] <= pos)
+            ++idx;
+        auto base = idx > 0u ? sizes[idx - 1u] : 0u;
+        auto sub  = do_split_rank(p->children()[idx], level - 1u, pos - base);
+        return combine_split(p, level, idx, sub);
+    }
+
+    // splits the tree into the entries with keys before `k` and the
+    // entries with keys equivalent or after `k`
+    template <typename Key>
+    std::pair<btree, btree> split(const Key& k) const
+    {
+        auto parts = do_split(root, depth, k);
+        return {part_tree(parts.first), part_tree(parts.second)};
+    }
+
+    // splits the tree into the `pos` smallest entries and the rest
+    std::pair<btree, btree> split_rank(size_t pos) const
+    {
+        if (pos == 0u)
+            return {empty(), *this};
+        if (pos >= size)
+            return {*this, empty()};
+        auto parts = do_split_rank(root, depth, pos);
+        return {part_tree(parts.first), part_tree(parts.second)};
+    }
+
+    btree take(size_t n) const
+    {
+        if (n >= size)
+            return *this;
+        if (n == 0u)
+            return empty();
+        auto parts = do_split_rank(root, depth, n);
+        auto r     = part_tree(parts.first);
+        dispose_part(parts.second);
+        return r;
+    }
+
+    btree drop(size_t n) const
+    {
+        if (n == 0u)
+            return *this;
+        if (n >= size)
+            return empty();
+        auto parts = do_split_rank(root, depth, n);
+        auto r     = part_tree(parts.second);
+        dispose_part(parts.first);
+        return r;
+    }
+
+    // number of entries whose key is less than `k`
+    template <typename Key>
+    size_t rank(const Key& k) const
+    {
+        auto p     = root;
+        auto level = depth;
+        auto acc   = size_t{0};
+        while (level > 0u) {
+            auto idx = inner_index(p, k);
+            if (idx > 0u)
+                acc += p->sizes()[idx - 1u];
+            p = p->children()[idx];
+            --level;
+        }
+        return acc + leaf_index(p, k);
     }
 
     bool check_tree() const

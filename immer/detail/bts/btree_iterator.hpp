@@ -45,6 +45,8 @@ struct btree_iterator
     {};
     struct upper_bound_t
     {};
+    struct nth_t
+    {};
 
     btree_iterator() = default;
 
@@ -74,6 +76,27 @@ struct btree_iterator
         : depth_{t.depth}
     {
         position_(t, k, true);
+    }
+
+    btree_iterator(const tree_t& t, size_t i, nth_t)
+        : depth_{t.depth}
+    {
+        path_[0] = t.root;
+        if (i >= t.size)
+            return; // the end iterator
+        auto p = t.root;
+        for (auto l = count_t{0}; l < depth_; ++l) {
+            auto sizes = p->sizes();
+            auto idx   = count_t{0};
+            while (sizes[idx] <= i)
+                ++idx;
+            i -= idx > 0u ? sizes[idx - 1u] : 0u;
+            off_[l]       = idx;
+            p             = p->children()[idx];
+            path_[l + 1u] = p;
+        }
+        end_ = p->values() + p->count();
+        cur_ = p->values() + i;
     }
 
 private:

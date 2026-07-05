@@ -823,6 +823,34 @@ struct node
         return dst;
     }
 
+    // makes an inner node out of the children of `src` in positions
+    // [first, last), sharing them
+    static node_t* copy_inner_range(node_t* src, count_t first, count_t last)
+    {
+        IMMER_ASSERT_TAGGED(src->kind() == kind_t::inner);
+        assert(first < last);
+        assert(last <= src->count());
+        auto n    = last - first;
+        auto dst  = make_inner_n(n);
+        auto srck = src->keys();
+        IMMER_TRY {
+            detail::uninitialized_copy(
+                srck + first, srck + (last - 1u), dst->keys());
+        }
+        IMMER_CATCH (...) {
+            deallocate_inner(dst);
+            IMMER_RETHROW;
+        }
+        auto srcc = src->children();
+        std::copy(srcc + first, srcc + last, dst->children());
+        auto srcs = src->sizes();
+        auto base = first > 0u ? srcs[first - 1u] : 0u;
+        for (auto j = count_t{0}; j < n; ++j)
+            dst->sizes()[j] = srcs[first + j] - base;
+        inc_nodes(srcc + first, n);
+        return dst;
+    }
+
     static node_t* owned(node_t* n, edit_t e)
     {
         ownee(n) = e;
