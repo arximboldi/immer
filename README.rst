@@ -23,7 +23,10 @@
 **immer** is a library of persistent_ and immutable_ data structures
 written in C++.  These enable whole new kinds of architectures for
 interactive and concurrent programs of striking simplicity,
-correctness, and performance.
+correctness, and performance.  It provides sequences (``vector``,
+``flex_vector``, ``array``), hash-based associative containers
+(``map``, ``set``, ``table``), and sorted associative containers
+(``sorted_map``, ``sorted_set``, ``sorted_table``).
 
 .. _persistent: https://en.wikipedia.org/wiki/Persistent_data_structure
 .. _immutable:  https://en.wikipedia.org/wiki/Immutable_object

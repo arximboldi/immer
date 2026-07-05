@@ -70,3 +70,10 @@ table_transient
 .. doxygenclass:: immer::table_transient
     :members:
     :undoc-members:
+
+sorted_table_transient
+----------------------
+
+.. doxygenclass:: immer::sorted_table_transient
+    :members:
+    :undoc-members:

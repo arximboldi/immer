@@ -69,3 +69,10 @@ table
 .. doxygenclass:: immer::table
     :members:
     :undoc-members:
+
+sorted_table
+------------
+
+.. doxygenclass:: immer::sorted_table
+    :members:
+    :undoc-members:
