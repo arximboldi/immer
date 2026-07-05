@@ -733,6 +733,17 @@ statistics at 10⁶ elements:
   by these fill measurements: bottom-up already achieves the
   theoretical random-insert fill, so the top-down variant could only
   trade fill for code shape; the experiment is retired.
+- **External B-tree baselines** (`absl::btree_set` and
+  `tlx::btree_set`, imported via nix and enabled in the benchmarks
+  when found): reads are at parity — lookups 5.1 ms vs 4.8 ms (absl)
+  and 7.9 ms (tlx), iteration 48 µs vs 53 µs for both — and transient
+  insertion (8.4 ms) sits between absl (6.1 ms) and tlx (8.6 ms)
+  despite building a persistent structure.  `from_sorted` (121 µs)
+  beats absl's range constructor (316 µs) by 2.6×, and a persistent
+  overlapping `merge` (1.4 ms) edges out absl's copy-and-insert
+  (1.5 ms) while leaving both inputs intact.  For short string keys
+  lookups match absl (20.9 vs 21.7 ms) and transient insertion trails
+  it ~1.4× (comparison- and allocation-dominated).
 
 ## 6. Integration plan
 

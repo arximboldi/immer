@@ -20,6 +20,16 @@ if(NOT RRB_FOUND)
   return()
 endif()
 
+find_package(absl CONFIG QUIET)
+if(absl_FOUND)
+  message(STATUS "Enabling absl::btree benchmarks")
+endif()
+
+find_package(tlx CONFIG QUIET)
+if(tlx_FOUND)
+  message(STATUS "Enabling tlx::btree benchmarks")
+endif()
+
 # These are expected to be in the include path, the nix-shell environment
 # installs them:
 #
@@ -99,6 +109,16 @@ foreach(_file IN LISTS immer_benchmarks)
            IMMER_BENCHMARK_BOOST_COROUTINE=${ENABLE_BOOST_COROUTINE})
   target_link_libraries(${_target} PUBLIC immer-dev ${RRB_LIBRARIES})
   target_include_directories(${_target} SYSTEM PUBLIC ${RRB_INCLUDE_DIR})
+  if(absl_FOUND)
+    # abseil >= 2024 requires c++17
+    target_compile_features(${_target} PUBLIC cxx_std_17)
+    target_compile_definitions(${_target} PUBLIC IMMER_BENCHMARK_ABSL=1)
+    target_link_libraries(${_target} PUBLIC absl::btree)
+  endif()
+  if(tlx_FOUND)
+    target_compile_definitions(${_target} PUBLIC IMMER_BENCHMARK_TLX=1)
+    target_link_libraries(${_target} PUBLIC tlx)
+  endif()
   if(CHECK_BENCHMARKS)
     add_test(
       "benchmark/${_output}"

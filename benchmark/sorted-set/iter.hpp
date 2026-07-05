@@ -10,6 +10,13 @@
 
 #include "benchmark/config.hpp"
 
+#if IMMER_BENCHMARK_ABSL
+#include <absl/container/btree_set.h>
+#endif
+#if IMMER_BENCHMARK_TLX
+#include <tlx/container/btree_set.hpp>
+#endif
+
 #include <boost/container/flat_set.hpp>
 #include <immer/algorithm.hpp>
 #include <immer/set.hpp>

@@ -2,6 +2,7 @@
   stdenv,
   lib,
   autoreconfHook,
+  cmake,
   boehmgc,
   fetchFromGitHub,
 }:
@@ -102,6 +103,27 @@
       homepage = "https://github.com/rsms/immutable-cpp";
       description = "Persistent immutable data structures for C++";
       license = lib.licenses.mit;
+    };
+  };
+
+  tlx = stdenv.mkDerivation rec {
+    name = "tlx-${version}";
+    version = "0.6.1";
+    src = fetchFromGitHub {
+      owner = "tlx";
+      repo = "tlx";
+      rev = "v${version}";
+      sha256 = "00670xzkkp3c453gd36my5s13v18d7i2jaxv556dq6gmylfa0zm8";
+    };
+    nativeBuildInputs = [ cmake ];
+    cmakeFlags = [ "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" ];
+    # the .pc file joins the prefix and an absolute path; the cmake
+    # config is fine, so we just drop it
+    postInstall = "rm -f $out/lib/pkgconfig/tlx.pc";
+    meta = {
+      homepage = "https://github.com/tlx/tlx";
+      description = "Collection of C++ data structures, including the B+ tree successor of stx::btree";
+      license = lib.licenses.boost;
     };
   };
 }

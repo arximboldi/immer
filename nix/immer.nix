@@ -8,6 +8,7 @@
   pkg-config,
   xxHash,
   nlohmann_json,
+  abseil-cpp,
   boehmgc,
   boost,
   fmt,
@@ -74,6 +75,8 @@ theStdenv.mkDerivation {
     ]
     ++ lib.optionals withBenchmarks [
       valgrind
+      abseil-cpp
+      benchmarks.tlx
       benchmarks.c_rrb
       benchmarks.steady
       benchmarks.chunkedseq

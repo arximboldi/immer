@@ -18,6 +18,12 @@ using t__         = typename decltype(generator__{}(0))::value_type;
 // clang-format off
 NONIUS_BENCHMARK("std::set", benchmark_insert_mut_std<generator__, std::set<t__>>())
 NONIUS_BENCHMARK("boost::flat_set", benchmark_insert_mut_std<generator__, boost::container::flat_set<t__>>())
+#if IMMER_BENCHMARK_ABSL
+NONIUS_BENCHMARK("absl::btree_set", benchmark_insert_mut_std<generator__, absl::btree_set<t__>>())
+#endif
+#if IMMER_BENCHMARK_TLX
+NONIUS_BENCHMARK("tlx::btree_set", benchmark_insert_mut_std<generator__, tlx::btree_set<t__>>())
+#endif
 NONIUS_BENCHMARK("immer::set/5B", benchmark_insert<generator__, immer::set<t__, std::hash<t__>,std::equal_to<t__>,def_memory,5>>())
 
 NONIUS_BENCHMARK("immer::sorted_set/4B", benchmark_insert<generator__, immer::sorted_set<t__, std::less<t__>,def_memory,4,4>>())
