@@ -73,6 +73,16 @@ struct btree
         std::is_nothrow_move_constructible<T>::value &&
         std::is_nothrow_move_assignable<T>::value;
 
+    // in-node searches scan linearly when comparisons are cheap
+    // enough that avoiding branch mispredictions wins over doing
+    // fewer of them
+    constexpr static auto linear_search =
+        std::is_arithmetic<key_t>::value &&
+        (std::is_same<Compare, std::less<key_t>>::value ||
+         std::is_same<Compare, std::greater<key_t>>::value ||
+         std::is_same<Compare, std::less<>>::value ||
+         std::is_same<Compare, std::greater<>>::value);
+
     node_t* root;
     size_t size;
     count_t depth; // number of inner levels; 0 means the root is a leaf
@@ -299,8 +309,15 @@ struct btree
     static count_t inner_index(const node_t* p, const Key& k)
     {
         auto keys = p->keys();
-        auto lo   = count_t{0};
-        auto hi   = p->count() - 1u;
+        if (linear_search) {
+            auto n = p->count() - 1u;
+            auto i = count_t{0};
+            while (i < n && !Compare{}(k, keys[i]))
+                ++i;
+            return i;
+        }
+        auto lo = count_t{0};
+        auto hi = p->count() - 1u;
         while (lo < hi) {
             auto mid = (lo + hi) / 2u;
             if (Compare{}(k, keys[mid]))
@@ -317,8 +334,15 @@ struct btree
     static count_t leaf_index(const node_t* p, const Key& k)
     {
         auto values = p->values();
-        auto lo     = count_t{0};
-        auto hi     = p->count();
+        if (linear_search) {
+            auto n = p->count();
+            auto i = count_t{0};
+            while (i < n && Compare{}(KeyFn{}(values[i]), k))
+                ++i;
+            return i;
+        }
+        auto lo = count_t{0};
+        auto hi = p->count();
         while (lo < hi) {
             auto mid = (lo + hi) / 2u;
             if (Compare{}(KeyFn{}(values[mid]), k))
@@ -335,8 +359,15 @@ struct btree
     static count_t leaf_index_upper(const node_t* p, const Key& k)
     {
         auto values = p->values();
-        auto lo     = count_t{0};
-        auto hi     = p->count();
+        if (linear_search) {
+            auto n = p->count();
+            auto i = count_t{0};
+            while (i < n && !Compare{}(k, KeyFn{}(values[i])))
+                ++i;
+            return i;
+        }
+        auto lo = count_t{0};
+        auto hi = p->count();
         while (lo < hi) {
             auto mid = (lo + hi) / 2u;
             if (Compare{}(k, KeyFn{}(values[mid])))
