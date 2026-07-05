@@ -889,6 +889,56 @@ struct node
         --p->impl.d.count;
     }
 
+    // moves the first `m` values of leaf `src` to the end of its
+    // mutable left sibling `dst`; requires nothrow move construction
+    // and assignment of `T`
+    static void donate_left_mut(node_t* dst, node_t* src, count_t m)
+    {
+        IMMER_ASSERT_TAGGED(dst->kind() == kind_t::leaf);
+        IMMER_ASSERT_TAGGED(src->kind() == kind_t::leaf);
+        auto dn = dst->count();
+        auto sn = src->count();
+        assert(m > 0u && m < sn);
+        assert(dn + m <= branches<BL>);
+        auto dst_v = dst->values();
+        auto src_v = src->values();
+        for (auto i = count_t{0}; i < m; ++i)
+            new (dst_v + dn + i) T{std::move(src_v[i])};
+        std::move(src_v + m, src_v + sn, src_v);
+        detail::destroy(src_v + (sn - m), src_v + sn);
+        dst->impl.d.count = dn + m;
+        src->impl.d.count = sn - m;
+    }
+
+    // moves the last `m` values of leaf `src` to the front of its
+    // mutable right sibling `dst`; requires nothrow move
+    // construction and assignment of `T`
+    static void donate_right_mut(node_t* src, node_t* dst, count_t m)
+    {
+        IMMER_ASSERT_TAGGED(src->kind() == kind_t::leaf);
+        IMMER_ASSERT_TAGGED(dst->kind() == kind_t::leaf);
+        auto dn = dst->count();
+        auto sn = src->count();
+        assert(m > 0u && m < sn);
+        assert(dn + m <= branches<BL>);
+        auto dst_v = dst->values();
+        auto src_v = src->values();
+        auto i     = dn;
+        for (; i > 0u && i + m > dn; --i)
+            new (dst_v + (i - 1u + m)) T{std::move(dst_v[i - 1u])};
+        for (; i > 0u; --i)
+            dst_v[i - 1u + m] = std::move(dst_v[i - 1u]);
+        for (auto j = count_t{0}; j < m; ++j) {
+            if (j < dn)
+                dst_v[j] = std::move(src_v[sn - m + j]);
+            else
+                new (dst_v + j) T{std::move(src_v[sn - m + j])};
+        }
+        detail::destroy(src_v + (sn - m), src_v + sn);
+        dst->impl.d.count = dn + m;
+        src->impl.d.count = sn - m;
+    }
+
     node_t* inc()
     {
         refs(this).inc();

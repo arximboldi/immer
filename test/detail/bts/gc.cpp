@@ -90,6 +90,41 @@ TEST_CASE("bts gc: edit tokens enable in-place mutation")
     CHECK(t.size == 4u);
 }
 
+TEST_CASE("bts gc: donation works through edit marks")
+{
+    // ownee marks alone must justify donating between siblings
+    auto e = pair_gc::owner_t{};
+    auto t = pair_gc::empty();
+    for (auto k : {0, 2, 4, 6, 8, 10, 12})
+        t.add_mut(e, {k, k});
+    REQUIRE(t.check_tree());
+    REQUIRE(t.depth == 1u);
+
+    auto leaves = [](const pair_gc& t) {
+        auto n = std::size_t{0};
+        t.for_each_chunk([&](auto, auto) { ++n; });
+        return n;
+    };
+    REQUIRE(leaves(t) == 2u);
+
+    auto r = t.root;
+    t.add_mut(e, {14, 14}); // full target leaf: donates, no split
+    REQUIRE(t.check_tree());
+    CHECK(t.root == r);
+    CHECK(leaves(t) == 2u);
+    CHECK(t.size == 8u);
+
+    // a refreshed owner forbids donating into now-foreign leaves
+    auto before = std::map<int, int>{};
+    for (auto k : {0, 2, 4, 6, 8, 10, 12, 14})
+        before[k] = k;
+    auto t2 = t;
+    auto e2 = pair_gc::owner_t{};
+    t2.add_mut(e2, {16, 16});
+    REQUIRE(t2.check_tree());
+    check_matches(t, before);
+}
+
 TEST_CASE("bts gc: erase rebalancing results stay owned")
 {
     auto e = pair_gc::owner_t{};

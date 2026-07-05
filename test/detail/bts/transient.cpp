@@ -216,6 +216,152 @@ TEST_CASE("bts transient: owned fast paths never copy values")
     CHECK(tracked::instances() == 0);
 }
 
+namespace {
+
+template <typename Tree>
+std::size_t count_leaves(const Tree& t)
+{
+    auto n = std::size_t{0};
+    t.for_each_chunk([&](auto, auto) { ++n; });
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("bts transient: full leaves donate to a sibling instead of "
+          "splitting")
+{
+    REQUIRE(tracked::instances() == 0);
+    {
+        auto e = tracked_small::owner_t{};
+        auto t = tracked_small::empty();
+        // 0..6 fill the root leaf, 8 splits it into [0 2 4] [6 8],
+        // 10 and 12 refill the rightmost leaf
+        for (auto k : {0, 2, 4, 6, 8, 10, 12})
+            t.add_mut(e, tracked{k});
+        REQUIRE(t.check_tree());
+        REQUIRE(t.depth == 1u);
+        REQUIRE(count_leaves(t) == 2u);
+
+        // the target leaf is full but its left sibling has room: the
+        // insert donates in place, without splitting or copying
+        auto root_before              = t.root;
+        tracked::copies_until_throw() = 0;
+        t.add_mut(e, tracked{14});
+        tracked::copies_until_throw() = -1;
+        REQUIRE(t.check_tree());
+        CHECK(t.root == root_before);
+        CHECK(count_leaves(t) == 2u);
+        CHECK(t.size == 8u);
+        for (auto k : {0, 2, 4, 6, 8, 10, 12, 14})
+            CHECK(find_ptr(t, k) != nullptr);
+
+        // both leaves are full now: the next insert splits again
+        t.add_mut(e, tracked{16});
+        REQUIRE(t.check_tree());
+        CHECK(count_leaves(t) == 3u);
+        CHECK(t.size == 9u);
+    }
+    CHECK(tracked::instances() == 0);
+}
+
+TEST_CASE("bts transient: donation may re-route the insertion")
+{
+    auto e      = pair_small::owner_t{};
+    auto t      = pair_small::empty();
+    auto oracle = std::map<int, int>{};
+    // shape [0 2 4] [6 8 10 12] as above
+    for (auto k : {0, 2, 4, 6, 8, 10, 12}) {
+        t.add_mut(e, {k, k});
+        oracle[k] = k;
+    }
+    // 7 descends into the full rightmost leaf; the donation moves 6
+    // to the left sibling and 7 must follow it there
+    t.add_mut(e, {7, 7});
+    oracle[7] = 7;
+    REQUIRE(t.check_tree());
+    check_matches(t, oracle);
+}
+
+TEST_CASE("bts transient: donation packs transient batches tightly")
+{
+    // sequential fill leaves every abandoned leaf full
+    {
+        auto e = pair_small::owner_t{};
+        auto t = pair_small::empty();
+        for (auto i = 0; i < 64; ++i)
+            t.add_mut(e, {2 * i, i});
+        REQUIRE(t.check_tree());
+        CHECK(count_leaves(t) <= 17u); // 16 leaves + trailing slack
+    }
+    {
+        auto e = pair_set::owner_t{};
+        auto t = pair_set::empty();
+        for (auto i = 0; i < 4000; ++i)
+            t.add_mut(e, {2 * i, i});
+        REQUIRE(t.check_tree());
+        CHECK(count_leaves(t) <= 130u); // ceil(4000/32) + slack
+    }
+    // random fill converges beyond the classical ln 2
+    {
+        auto e       = pair_set::owner_t{};
+        auto t       = pair_set::empty();
+        auto engine  = std::default_random_engine{42};
+        auto key_gen = std::uniform_int_distribution<int>{0, 1 << 20};
+        auto n       = 0;
+        while (n < 4000) {
+            auto k = key_gen(engine);
+            if (!find_ptr(t, k)) {
+                t.add_mut(e, {k, n});
+                ++n;
+            }
+        }
+        REQUIRE(t.check_tree());
+        CHECK(count_leaves(t) <= 165u); // fill >= 75%, vs ln 2 = 69%
+    }
+}
+
+TEST_CASE("bts transient: donation respects shared structure")
+{
+    auto e    = pair_small::owner_t{};
+    auto base = pair_small::empty();
+    auto all  = std::map<int, int>{};
+    for (auto i = 0; i < 128; ++i) {
+        base.add_mut(e, {2 * i, i});
+        all[2 * i] = i;
+    }
+    REQUIRE(base.check_tree());
+
+    // `t` shares its leaves with `base` while owning a fresh spine,
+    // so donation must skip the shared siblings
+    auto t      = base.drop(16);
+    auto oracle = std::map<int, int>{all.begin(), all.end()};
+    for (auto i = 0; i < 16; ++i)
+        oracle.erase(2 * i);
+
+    auto e2      = pair_small::owner_t{};
+    auto engine  = std::default_random_engine{21};
+    auto key_gen = std::uniform_int_distribution<int>{0, 299};
+    auto op_gen  = std::uniform_int_distribution<int>{0, 99};
+    for (auto op = 0; op < 500; ++op) {
+        auto k = key_gen(engine);
+        if (op_gen(engine) < 70) {
+            t.add_mut(e2, {k, op});
+            oracle[k] = op;
+        } else {
+            t.sub_mut(e2, k);
+            oracle.erase(k);
+        }
+        REQUIRE(t.check_tree());
+        REQUIRE(t.size == oracle.size());
+    }
+    check_matches(t, oracle);
+
+    // the original never notices
+    REQUIRE(base.check_tree());
+    check_matches(base, all);
+}
+
 #ifndef IMMER_NO_EXCEPTIONS
 
 TEST_CASE("bts transient: exception safety with shared structure")

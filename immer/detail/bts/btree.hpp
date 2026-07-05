@@ -73,6 +73,15 @@ struct btree
         std::is_nothrow_move_constructible<T>::value &&
         std::is_nothrow_move_assignable<T>::value;
 
+    // likewise for the separator keys of owned inner nodes
+    constexpr static auto inplace_keys =
+        std::is_nothrow_move_constructible<key_t>::value &&
+        std::is_nothrow_move_assignable<key_t>::value;
+
+    // donating values to a sibling stages the separator copy before
+    // mutating anything, so keys may still throw on copy
+    constexpr static auto inplace_donate = inplace_values && inplace_keys;
+
     // in-node searches scan linearly when comparisons are cheap
     // enough that avoiding branch mispredictions wins over doing
     // fewer of them
@@ -546,6 +555,48 @@ struct btree
         }
     }
 
+    // when the leaf that `k` descends into is full, donating part of
+    // it to a mutable non-full sibling avoids a split and packs the
+    // tree tighter; returns the child index to descend into, which
+    // may move past the updated separator
+    template <typename Key>
+    static count_t
+    donate_before_split(edit_t e, node_t* p, count_t idx, const Key& k)
+    {
+        auto child = p->children()[idx];
+        if (child->count() < branches<BL> || !child->can_mutate(e))
+            return idx;
+        if (idx > 0u) {
+            auto sib = p->children()[idx - 1u];
+            if (sib->count() < branches<BL> && sib->can_mutate(e)) {
+                auto m = (branches<BL> - sib->count()) / 2u;
+                if (m == 0u)
+                    m = 1u;
+                // the separator copy is staged before any mutation,
+                // preserving the strong exception guarantee
+                auto sep = key_t{KeyFn{}(child->values()[m])};
+                node_t::donate_left_mut(sib, child, m);
+                p->keys()[idx - 1u] = std::move(sep);
+                p->sizes()[idx - 1u] += m;
+                return Compare{}(k, p->keys()[idx - 1u]) ? idx - 1u : idx;
+            }
+        }
+        if (idx + 1u < p->count()) {
+            auto sib = p->children()[idx + 1u];
+            if (sib->count() < branches<BL> && sib->can_mutate(e)) {
+                auto m = (branches<BL> - sib->count()) / 2u;
+                if (m == 0u)
+                    m = 1u;
+                auto sep = key_t{KeyFn{}(child->values()[child->count() - m])};
+                node_t::donate_right_mut(child, sib, m);
+                p->keys()[idx] = std::move(sep);
+                p->sizes()[idx] -= m;
+                return Compare{}(k, p->keys()[idx]) ? idx : idx + 1u;
+            }
+        }
+        return idx;
+    }
+
     struct add_mut_result
     {
         node_t* node;
@@ -639,7 +690,9 @@ struct btree
                 node_t::owned(r.split, e);
             return {r.node, r.split, false};
         }
-        auto idx   = inner_index(p, KeyFn{}(v));
+        auto idx = inner_index(p, KeyFn{}(v));
+        if (inplace_donate && level == 1u)
+            idx = donate_before_split(e, p, idx, KeyFn{}(v));
         auto child = p->children()[idx];
         auto r     = do_add_mut(e, child, level - 1u, std::move(v), added);
         auto delta = static_cast<local_size_t>(added ? 1u : 0u);
