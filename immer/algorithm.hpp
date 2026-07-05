@@ -239,9 +239,9 @@ bool all_of(Iter first, Iter last, Pred p)
  * @tparam RemovedFn Unary function that is called whenever a removed element is
  *         found.  It is called with the removed element as argument.
  *
- * @tparam ChangedFn Binary function that is called whenever a changed element is
- *         found.  It is called with the old value as the first argument and the 
- *         new value as the second.
+ * @tparam ChangedFn Binary function that is called whenever a changed element
+ * is found.  It is called with the old value as the first argument and the new
+ * value as the second.
  */
 template <class AddedFn, class RemovedFn, class ChangedFn>
 struct differ
@@ -299,8 +299,11 @@ auto make_differ(AddedFn&& added, RemovedFn&& removed)
  *
  * @rst
  *
- * .. note:: This method is only implemented for ``map`` and ``set``. When sets
- *           are diffed, the ``changed`` function is never called.
+ * .. note:: This method is only implemented for ``map``, ``set``,
+ *           ``sorted_map`` and ``sorted_set``. When sets are diffed,
+ *           the ``changed`` function is never called.  For the sorted
+ *           containers, the differ is notified in ascending key
+ *           order.
  *
  * @endrst
  */

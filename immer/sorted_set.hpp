@@ -401,9 +401,7 @@ public:
      */
     IMMER_NODISCARD bool operator==(const sorted_set& other) const
     {
-        return impl_.root == other.impl_.root ||
-               (impl_.size == other.impl_.size &&
-                std::equal(begin(), end(), other.begin()));
+        return impl_.template equals<std::equal_to<value_type>>(other.impl_);
     }
     IMMER_NODISCARD bool operator!=(const sorted_set& other) const
     {
@@ -422,6 +420,42 @@ public:
     IMMER_NODISCARD decltype(auto) insert(T value) &&
     {
         return insert_move(move_t{}, std::move(value));
+    }
+
+    /*!
+     * Returns a set containing all the elements of both sets.  For
+     * equivalent elements present in both, those of `other` win.
+     * Structure is shared between the inputs and the result as much
+     * as possible, making this operation very fast when the sets are
+     * derived from one another or cover disjoint ranges.  It may
+     * allocate memory and, for sets of sizes @f$ p \le q @f$, its
+     * complexity is @f$ O(p \log(q/p)) @f$.
+     */
+    IMMER_NODISCARD sorted_set merge(const sorted_set& other) const
+    {
+        return impl_.union_keep_other(other.impl_);
+    }
+
+    /*!
+     * Returns a set with the elements of this set that have an
+     * equivalent element in `other`.  It may allocate memory and, for
+     * sets of sizes @f$ p \le q @f$, its complexity is
+     * @f$ O(p \log(q/p)) @f$.
+     */
+    IMMER_NODISCARD sorted_set intersect(const sorted_set& other) const
+    {
+        return impl_.intersect(other.impl_);
+    }
+
+    /*!
+     * Returns a set with the elements of this set that do not have an
+     * equivalent element in `other`.  It may allocate memory and, for
+     * sets of sizes @f$ p \le q @f$, its complexity is
+     * @f$ O(p \log(q/p)) @f$.
+     */
+    IMMER_NODISCARD sorted_set difference(const sorted_set& other) const
+    {
+        return impl_.difference(other.impl_);
     }
 
     /*!

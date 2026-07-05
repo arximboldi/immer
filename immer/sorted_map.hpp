@@ -520,9 +520,7 @@ public:
      */
     IMMER_NODISCARD bool operator==(const sorted_map& other) const
     {
-        return impl_.root == other.impl_.root ||
-               (impl_.size == other.impl_.size &&
-                std::equal(begin(), end(), other.begin()));
+        return impl_.template equals<std::equal_to<value_type>>(other.impl_);
     }
     IMMER_NODISCARD bool operator!=(const sorted_map& other) const
     {
@@ -595,6 +593,37 @@ public:
     {
         return update_if_exists_move(
             move_t{}, std::move(k), std::forward<Fn>(fn));
+    }
+
+    /*!
+     * Returns a map containing all the entries of both maps.  For
+     * keys present in both, the entries of `other` win.  Structure is
+     * shared between the inputs and the result as much as possible,
+     * making this operation very fast when the maps are derived from
+     * one another or cover disjoint ranges of keys.  It may allocate
+     * memory and, for maps of sizes @f$ p \le q @f$, its complexity
+     * is @f$ O(p \log(q/p)) @f$.
+     */
+    IMMER_NODISCARD sorted_map merge(const sorted_map& other) const
+    {
+        return impl_.union_keep_other(other.impl_);
+    }
+
+    /*!
+     * Returns a map containing all the entries of both maps.  For
+     * keys present in both, the resulting entry maps to
+     * `fn(v, other_v)`, where `v` and `other_v` are the values in
+     * this and the other map respectively.  It may allocate memory
+     * and, for maps of sizes @f$ p \le q @f$, its complexity is
+     * @f$ O(p \log(q/p)) @f$.
+     */
+    template <typename Fn>
+    IMMER_NODISCARD sorted_map merge(const sorted_map& other, Fn&& fn) const
+    {
+        return impl_.union_resolve(
+            other.impl_, [&](const value_type& a, const value_type& b) {
+                return value_type{b.first, fn(a.second, b.second)};
+            });
     }
 
     /*!

@@ -45,6 +45,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
             op_drop,
             op_split_left,
             op_split_right,
+            op_merge,
+            op_merge_fn,
             op_nth,
             op_iterate,
             op_find,
@@ -99,6 +101,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
             break;
         case op_split_right:
             vars[dst] = vars[src].split(key).second;
+            break;
+        case op_merge:
+            vars[dst] = vars[src].merge(vars[dst]);
+            break;
+        case op_merge_fn:
+            vars[dst] =
+                vars[src].merge(vars[dst], [](int a, int b) { return a + b; });
             break;
         case op_nth: {
             auto i  = static_cast<std::size_t>(key);

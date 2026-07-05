@@ -336,6 +336,69 @@ TEST_CASE("sorted_map: take, drop and split")
     REQUIRE(v.impl().check_tree());
 }
 
+TEST_CASE("sorted_map: merge")
+{
+    auto a = SORTED_MAP_T<int, int>{{1, 10}, {2, 20}, {3, 30}};
+    auto b = SORTED_MAP_T<int, int>{{2, 200}, {4, 400}};
+
+    auto m = a.merge(b);
+    REQUIRE(m.impl().check_tree());
+    CHECK(m.size() == 4u);
+    CHECK(m.at(1) == 10);
+    CHECK(m.at(2) == 200); // the other map wins
+    CHECK(m.at(3) == 30);
+    CHECK(m.at(4) == 400);
+
+    auto s = a.merge(b, [](int va, int vb) { return va + vb; });
+    CHECK(s.size() == 4u);
+    CHECK(s.at(1) == 10);
+    CHECK(s.at(2) == 220); // combined
+    CHECK(s.at(4) == 400);
+
+    CHECK(a.merge(a).identity() == a.identity());
+    CHECK(a.merge(SORTED_MAP_T<int, int>{}).identity() == a.identity());
+
+    auto big_a  = SORTED_MAP_T<int, int>{};
+    auto big_b  = SORTED_MAP_T<int, int>{};
+    auto oracle = std::map<int, int>{};
+    for (auto i = 0; i < 500; ++i) {
+        big_a         = big_a.set(i * 2, i);
+        oracle[i * 2] = i;
+    }
+    for (auto i = 0; i < 300; ++i) {
+        big_b               = big_b.set(300 + i * 3, -i);
+        oracle[300 + i * 3] = -i;
+    }
+    check_equals_oracle(big_a.merge(big_b), oracle);
+}
+
+TEST_CASE("sorted_map: diff")
+{
+    auto a = SORTED_MAP_T<int, int>{};
+    for (auto i = 0; i < 100; ++i)
+        a = a.set(i, i);
+    auto b = a.set(10, 1000).erase(20).set(200, 42);
+
+    auto added   = std::vector<int>{};
+    auto removed = std::vector<int>{};
+    auto changed = std::vector<int>{};
+    immer::diff(
+        a,
+        b,
+        immer::make_differ(
+            [&](const std::pair<int, int>& v) { added.push_back(v.first); },
+            [&](const std::pair<int, int>& v) { removed.push_back(v.first); },
+            [&](const std::pair<int, int>& x, const std::pair<int, int>& y) {
+                CHECK(x.first == y.first);
+                CHECK(x.second == 10);
+                CHECK(y.second == 1000);
+                changed.push_back(x.first);
+            }));
+    CHECK(added == std::vector<int>{200});
+    CHECK(removed == std::vector<int>{20});
+    CHECK(changed == std::vector<int>{10});
+}
+
 TEST_CASE("sorted_map: chunked algorithms")
 {
     auto v = SORTED_MAP_T<int, int>{};

@@ -215,6 +215,64 @@ TEST_CASE("sorted_set: take, drop and split")
     CHECK(v.size() == 200u);
 }
 
+TEST_CASE("sorted_set: merge, intersect and difference")
+{
+    auto a = SORTED_SET_T<int>{1, 2, 3, 4};
+    auto b = SORTED_SET_T<int>{3, 4, 5, 6};
+
+    auto m = a.merge(b);
+    REQUIRE(m.impl().check_tree());
+    CHECK(m == SORTED_SET_T<int>{1, 2, 3, 4, 5, 6});
+
+    auto i = a.intersect(b);
+    CHECK(i == SORTED_SET_T<int>{3, 4});
+
+    auto d = a.difference(b);
+    CHECK(d == SORTED_SET_T<int>{1, 2});
+
+    CHECK(a.merge(a).identity() == a.identity());
+    CHECK(a.intersect(a).identity() == a.identity());
+    CHECK(a.difference(a).empty());
+    CHECK(a.merge(SORTED_SET_T<int>{}).identity() == a.identity());
+
+    auto big_a = SORTED_SET_T<int>{};
+    auto big_b = SORTED_SET_T<int>{};
+    for (auto j = 0; j < 500; ++j)
+        big_a = big_a.insert(j * 2);
+    for (auto j = 0; j < 500; ++j)
+        big_b = big_b.insert(j * 3);
+    auto bm = big_a.merge(big_b);
+    auto bi = big_a.intersect(big_b);
+    auto bd = big_a.difference(big_b);
+    REQUIRE(bm.impl().check_tree());
+    REQUIRE(bi.impl().check_tree());
+    REQUIRE(bd.impl().check_tree());
+    for (auto j = 0; j < 1500; ++j) {
+        auto in_a = j % 2 == 0 && j < 1000;
+        auto in_b = j % 3 == 0 && j < 1500;
+        REQUIRE(bm.count(j) == (in_a || in_b ? 1u : 0u));
+        REQUIRE(bi.count(j) == (in_a && in_b ? 1u : 0u));
+        REQUIRE(bd.count(j) == (in_a && !in_b ? 1u : 0u));
+    }
+}
+
+TEST_CASE("sorted_set: diff")
+{
+    auto a = SORTED_SET_T<int>{};
+    for (auto i = 0; i < 100; ++i)
+        a = a.insert(i);
+    auto b = a.erase(20).insert(200);
+
+    auto added   = std::vector<int>{};
+    auto removed = std::vector<int>{};
+    immer::diff(a,
+                b,
+                immer::make_differ([&](int v) { added.push_back(v); },
+                                   [&](int v) { removed.push_back(v); }));
+    CHECK(added == std::vector<int>{200});
+    CHECK(removed == std::vector<int>{20});
+}
+
 TEST_CASE("sorted_set: chunked algorithms")
 {
     auto v = SORTED_SET_T<int>{};
