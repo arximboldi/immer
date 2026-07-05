@@ -690,6 +690,50 @@ These numbers are estimates to be validated by the benchmark suite
 lookup-locality balance is exactly the B=16 vs 32 vs 64 question, and
 the answer may differ for leaves (BL) and inner nodes (B).
 
+### Measured (implementation, 2026-07-05)
+
+Numbers from `benchmark/sorted-set` (nonius, GCC 14, `-O3`,
+`N = 100000` random `unsigned`, this development machine), and fill
+statistics at 10⁶ elements:
+
+- **Fill rates**: random insertion converges to **70.0%** (the
+  classical ln 2 ≈ 0.69), `from_sorted` packs to 100%.  *Sequential*
+  insertion degrades to 53% because the rightmost leaf always splits
+  evenly; an append-biased split is an easy future improvement, and
+  `from_range` already routes sorted input through the packed
+  builder.
+- **Memory**: at 70% fill and 8-byte pairs, 13.3 B/element including
+  all node overhead; scaling to the 16-byte example above yields
+  ≈ 25 B/element, matching the estimate.
+- **Lookup** (10⁵ random hits): 4.9 ms vs 32.7 ms for `std::map`
+  (6.7×) and 9.1 ms for `boost::container::flat_set`; `lower_bound`
+  5.1 ms vs 13.6 ms for `std::set`.  For string keys the win narrows
+  to ~1.3× (comparison-dominated).
+- **Insertion** (10⁵, one op at a time): transient 8.4 ms and
+  move-optimized persistent 8.2 ms vs 14.2 ms *mutating* `std::set`;
+  fully persistent 43 ms, of which more than half is atomic reference
+  counting (17 ms under `unsafe_refcount_policy`, 30 ms under GC).
+- **Iteration** (full scan): 49 µs vs 1852 µs for `std::set` (38×),
+  within 2–3× of a contiguous `flat_set` (16 µs).
+- **Order algebra**: disjoint `merge` of two 50k halves takes 88 *ns*
+  (a single join); an overlapping merge 1.1 ms vs 3.7 ms rebuilding a
+  `std::set`; `take + drop` of half the set 3.4 µs; `from_sorted`
+  110 µs vs 2.5 ms for `std::set`'s range constructor (22×).
+- **B sweep** (4/5/6): lookups and iteration improve monotonically
+  with B (iteration: 102/49/31 µs), persistent insertion worsens
+  (37/43/60 ms), transients are flat.  **B = BL = 5 confirmed as the
+  balanced default**; write-heavy persistent workloads may prefer 4,
+  read/scan-heavy ones 6.
+- **In-node search**: linear scanning beats binary search by ~40% on
+  lookups (and ~30% on writes) for arithmetic keys with the standard
+  comparators, while regressing ~14% for strings; the implementation
+  now dispatches on exactly that condition (`linear_search` in
+  `btree.hpp`).
+- The bottom-up vs top-down rebalancing question (§9.7) is resolved
+  by these fill measurements: bottom-up already achieves the
+  theoretical random-insert fill, so the top-down variant could only
+  trade fill for code shape; the experiment is retired.
+
 ## 6. Integration plan
 
 ### 6.1 Source layout
