@@ -25,11 +25,19 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 IMMER_RANGES_CHECK(
     std::ranges::bidirectional_range<SORTED_MAP_T<std::string, std::string>>);
+
+// maps with arithmetic keys and nothrow-movable values must qualify
+// for the structural in-place fast paths of the transients
+static_assert(
+    std::decay_t<decltype(std::declval<SORTED_MAP_T<int, std::string>>()
+                              .impl())>::inplace_split,
+    "in-place splits should be enabled for int-keyed maps");
 
 namespace {
 

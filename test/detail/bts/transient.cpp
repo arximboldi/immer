@@ -27,7 +27,7 @@ namespace {
 
 struct tracked_key_fn
 {
-    int operator()(const tracked& x) const { return x.value; }
+    int operator()(const tracked& x) const noexcept { return x.value; }
 };
 
 using pair_small = btree<std::pair<int, int>,
@@ -360,6 +360,41 @@ TEST_CASE("bts transient: donation respects shared structure")
     // the original never notices
     REQUIRE(base.check_tree());
     check_matches(base, all);
+}
+
+TEST_CASE("bts transient: leaves split in place when the parent has room")
+{
+    static_assert(tracked_small::inplace_split,
+                  "nothrow moves and keys should enable in-place splits");
+    REQUIRE(tracked::instances() == 0);
+    {
+        auto e = tracked_small::owner_t{};
+        auto t = tracked_small::empty();
+        // packs two full leaves under the root, as above
+        for (auto k : {0, 2, 4, 6, 8, 10, 12, 14})
+            t.add_mut(e, tracked{k});
+        REQUIRE(t.check_tree());
+        REQUIRE(t.depth == 1u);
+        REQUIRE(count_leaves(t) == 2u);
+
+        // both leaves are full and no donation is possible: the
+        // target leaf keeps itself as the left half and only the
+        // right sibling is allocated; nothing is copied and the
+        // parent absorbs the split in place
+        auto root_before              = t.root;
+        auto child_before             = t.root->children()[1u];
+        tracked::copies_until_throw() = 0;
+        t.add_mut(e, tracked{16});
+        tracked::copies_until_throw() = -1;
+        REQUIRE(t.check_tree());
+        CHECK(t.root == root_before);
+        CHECK(t.root->children()[1u] == child_before);
+        CHECK(count_leaves(t) == 3u);
+        CHECK(t.size == 9u);
+        for (auto k : {0, 2, 4, 6, 8, 10, 12, 14, 16})
+            CHECK(find_ptr(t, k) != nullptr);
+    }
+    CHECK(tracked::instances() == 0);
 }
 
 #ifndef IMMER_NO_EXCEPTIONS

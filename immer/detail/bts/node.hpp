@@ -939,6 +939,79 @@ struct node
         src->impl.d.count = sn - m;
     }
 
+    // splits a full mutable leaf in two, keeping it as the left half
+    // and moving the rest into the fresh leaf `right`; mirrors the
+    // proportions of copy_leaf_split_insert; requires nothrow move
+    // construction and assignment of `T`
+    static void
+    split_leaf_insert_mut(node_t* p, node_t* right, count_t idx, T v)
+    {
+        IMMER_ASSERT_TAGGED(p->kind() == kind_t::leaf);
+        IMMER_ASSERT_TAGGED(right->kind() == kind_t::leaf);
+        constexpr auto n     = branches<BL>;
+        constexpr auto total = n + 1u;
+        constexpr auto lc    = total - total / 2u;
+        constexpr auto rc    = total / 2u;
+        assert(p->count() == n);
+        assert(idx <= n);
+        auto vs = p->values();
+        auto rs = right->values();
+        if (idx < lc) {
+            for (auto i = count_t{0}; i < rc; ++i)
+                new (rs + i) T{std::move(vs[lc - 1u + i])};
+            std::move_backward(vs + idx, vs + (lc - 1u), vs + lc);
+            vs[idx] = std::move(v);
+        } else {
+            auto dst = rs;
+            for (auto i = count_t{lc}; i < idx; ++i)
+                new (dst++) T{std::move(vs[i])};
+            new (dst++) T{std::move(v)};
+            for (auto i = idx; i < n; ++i)
+                new (dst++) T{std::move(vs[i])};
+        }
+        detail::destroy(vs + lc, vs + n);
+        p->impl.d.count     = lc;
+        right->impl.d.count = rc;
+    }
+
+    // inserts the separator `sep` and child `right` after child
+    // `idx` of a mutable inner node with spare capacity, adjusting
+    // the size augmentation; children[idx] must already hold the
+    // left half totalling `size_l` values; requires nothrow moves of
+    // `K` and a nothrow copy of `sep`
+    static void insert_child_mut(node_t* p,
+                                 count_t idx,
+                                 const K& sep,
+                                 node_t* right,
+                                 local_size_t size_l,
+                                 local_size_t size_r,
+                                 local_size_t delta)
+    {
+        IMMER_ASSERT_TAGGED(p->kind() == kind_t::inner);
+        auto n = p->count();
+        assert(n < branches<B>);
+        assert(idx < n);
+        auto ks = p->keys();
+        auto cs = p->children();
+        auto ss = p->sizes();
+        std::copy_backward(cs + idx + 1u, cs + n, cs + n + 1u);
+        std::copy_backward(ss + idx + 1u, ss + n, ss + n + 1u);
+        if (idx + 1u < n) {
+            new (ks + (n - 1u)) K{std::move(ks[n - 2u])};
+            std::move_backward(ks + idx, ks + (n - 2u), ks + (n - 1u));
+            ks[idx] = K{sep};
+        } else {
+            new (ks + idx) K{sep};
+        }
+        cs[idx + 1u] = right;
+        auto prefix  = idx > 0u ? ss[idx - 1u] : local_size_t{0};
+        ss[idx]      = prefix + size_l;
+        ss[idx + 1u] = ss[idx] + size_r;
+        for (auto j = idx + 2u; j < n + 1u; ++j)
+            ss[j] += delta;
+        p->impl.d.count = n + 1u;
+    }
+
     node_t* inc()
     {
         refs(this).inc();

@@ -111,7 +111,7 @@ struct throwing_key
 struct identity_fn
 {
     template <typename X>
-    const X& operator()(const X& x) const
+    const X& operator()(const X& x) const noexcept
     {
         return x;
     }
@@ -120,7 +120,7 @@ struct identity_fn
 struct first_fn
 {
     template <typename P>
-    const typename P::first_type& operator()(const P& p) const
+    const typename P::first_type& operator()(const P& p) const noexcept
     {
         return p.first;
     }

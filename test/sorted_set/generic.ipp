@@ -24,9 +24,17 @@
 #include <random>
 #include <set>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 IMMER_RANGES_CHECK(std::ranges::bidirectional_range<SORTED_SET_T<std::string>>);
+
+// sets of arithmetic keys must qualify for the structural in-place
+// fast paths of the transients
+static_assert(std::decay_t<decltype(std::declval<SORTED_SET_T<int>>()
+                                        .impl())>::inplace_split,
+              "in-place splits should be enabled for int sets");
 
 namespace {
 

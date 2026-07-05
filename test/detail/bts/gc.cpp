@@ -125,6 +125,24 @@ TEST_CASE("bts gc: donation works through edit marks")
     check_matches(t, before);
 }
 
+TEST_CASE("bts gc: leaves split in place through edit marks")
+{
+    auto e = pair_gc::owner_t{};
+    auto t = pair_gc::empty();
+    for (auto k : {0, 2, 4, 6, 8, 10, 12, 14})
+        t.add_mut(e, {k, k});
+    REQUIRE(t.check_tree());
+    REQUIRE(t.depth == 1u);
+
+    auto r = t.root;
+    t.add_mut(e, {16, 16}); // both leaves full: the split is in place
+    REQUIRE(t.check_tree());
+    CHECK(t.root == r);
+    CHECK(t.size == 9u);
+    for (auto k : {0, 2, 4, 6, 8, 10, 12, 14, 16})
+        REQUIRE(find_ptr(t, k) != nullptr);
+}
+
 TEST_CASE("bts gc: erase rebalancing results stay owned")
 {
     auto e = pair_gc::owner_t{};
