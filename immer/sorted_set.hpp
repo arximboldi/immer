@@ -43,10 +43,13 @@ class sorted_set_transient;
  * search, update performance and structural sharing.  It does so by
  * storing the data in contiguous chunks of :math:`2^{BL}` elements
  * ordered by `Compare`, indexed by inner nodes of :math:`2^{B}`
- * children.  When storing big objects, the size of these contiguous
- * chunks can become too big, damaging performance.  If this is
- * measured to be problematic for a specific use-case, it can be
- * solved by using an `immer::box` to wrap the type `T`.
+ * children.  By default, the capacity of the chunks is derived from
+ * the size of the elements, such that a chunk never occupies more
+ * memory than an inner node: small elements get long chunks,
+ * favouring locality.  Note that in a set the separator keys held by
+ * the inner nodes are elements themselves, so both node kinds grow
+ * alongside `T` --- when storing big objects, updates and structural
+ * sharing can be kept cheap by wrapping them in an `immer::box`.
  *
  * In contrast to `immer::set`, iteration happens in the order defined
  * by `Compare`, and the container supports order based queries like
@@ -65,10 +68,11 @@ class sorted_set_transient;
  *
  */
 template <typename T,
-          typename Compare       = std::less<T>,
-          typename MemoryPolicy  = default_memory_policy,
-          detail::bts::bits_t B  = default_bits,
-          detail::bts::bits_t BL = default_bits>
+          typename Compare      = std::less<T>,
+          typename MemoryPolicy = default_memory_policy,
+          detail::bts::bits_t B = default_bits,
+          detail::bts::bits_t BL =
+              detail::bts::derive_bits_leaf<T, T, MemoryPolicy, B>>
 class sorted_set
 {
     using move_t =

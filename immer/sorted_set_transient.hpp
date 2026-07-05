@@ -35,10 +35,11 @@ class sorted_set;
  * @endrst
  */
 template <typename T,
-          typename Compare       = std::less<T>,
-          typename MemoryPolicy  = default_memory_policy,
-          detail::bts::bits_t B  = default_bits,
-          detail::bts::bits_t BL = default_bits>
+          typename Compare      = std::less<T>,
+          typename MemoryPolicy = default_memory_policy,
+          detail::bts::bits_t B = default_bits,
+          detail::bts::bits_t BL =
+              detail::bts::derive_bits_leaf<T, T, MemoryPolicy, B>>
 class sorted_set_transient : MemoryPolicy::transience_t::owner
 {
     using base_t  = typename MemoryPolicy::transience_t::owner;

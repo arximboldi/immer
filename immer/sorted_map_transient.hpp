@@ -36,12 +36,14 @@ class sorted_map;
  *
  * @endrst
  */
-template <typename K,
-          typename T,
-          typename Compare       = std::less<K>,
-          typename MemoryPolicy  = default_memory_policy,
-          detail::bts::bits_t B  = default_bits,
-          detail::bts::bits_t BL = default_bits>
+template <
+    typename K,
+    typename T,
+    typename Compare      = std::less<K>,
+    typename MemoryPolicy = default_memory_policy,
+    detail::bts::bits_t B = default_bits,
+    detail::bts::bits_t BL =
+        detail::bts::derive_bits_leaf<std::pair<K, T>, K, MemoryPolicy, B>>
 class sorted_map_transient : MemoryPolicy::transience_t::owner
 {
     using base_t  = typename MemoryPolicy::transience_t::owner;

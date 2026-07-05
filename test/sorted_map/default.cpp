@@ -10,5 +10,22 @@
 
 #include <immer/sorted_map.hpp>
 
+#include <array>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+// the default leaf capacity is derived from the entry size so that a
+// leaf never outgrows an inner node
+template <typename Map>
+constexpr auto bits_leaf_of =
+    std::decay_t<decltype(std::declval<Map>().impl())>::bits_leaf;
+
+static_assert(bits_leaf_of<immer::sorted_map<int, int>> == 6, "");
+static_assert(bits_leaf_of<immer::sorted_map<int, std::array<char, 56>>> == 3,
+              "");
+static_assert(bits_leaf_of<immer::sorted_map<std::string, std::string>> == 4,
+              "");
+
 #define SORTED_MAP_T ::immer::sorted_map
 #include "generic.ipp"

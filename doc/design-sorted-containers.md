@@ -119,7 +119,8 @@ template <typename K,
           typename Compare       = std::less<K>,
           typename MemoryPolicy  = default_memory_policy,
           detail::bts::bits_t B  = default_bits,   // inner fanout: 2^B children max
-          detail::bts::bits_t BL = default_bits>   // leaf capacity: 2^BL values max
+          detail::bts::bits_t BL = /* derived */>  // leaf capacity: 2^BL values,
+                                                    // byte-budgeted from sizeof(T)
 class sorted_map
 {
 public:
@@ -728,9 +729,10 @@ statistics at 10⁶ elements:
   110 µs vs 2.5 ms for `std::set`'s range constructor (22×).
 - **B sweep** (4/5/6): lookups and iteration improve monotonically
   with B (iteration: 102/49/31 µs), persistent insertion worsens
-  (37/43/60 ms), transients are flat.  **B = BL = 5 confirmed as the
+  (37/43/60 ms), transients are flat.  **B = 5 confirmed as the
   balanced default**; write-heavy persistent workloads may prefer 4,
-  read/scan-heavy ones 6.
+  read/scan-heavy ones 6.  (The default *leaf* capacity is since
+  derived from the value size, see below.)
 - **In-node search**: linear scanning beats binary search by ~40% on
   lookups (and ~30% on writes) for arithmetic keys with the standard
   comparators, while regressing ~14% for strings; the implementation
@@ -800,6 +802,34 @@ persistent setting and applied to the transient insert path
   remaining ~7% of copy-splits) and for throwing-copy keys (stage
   the separator at the leaf before mutating); tuning the donation
   amount for wide value types (absl's position-aware `to_move`).
+
+### Byte-budgeted leaf capacity (derived `BL`, 2026-07-05)
+
+Following `rbts::derive_bits_leaf` (and absl's fixed byte target),
+the default `BL` is now derived from the value size: the largest
+power of two such that a full leaf allocation does not exceed an
+inner node allocation, additionally capped at `B + 1` — unlike a
+vector, which indexes into its leaves in constant time, a sorted
+tree *searches* them, so leaf width enters the lookup cost (measured:
+128-wide `unsigned` leaves cost +14% on lookups, and binary in-leaf
+search is worse still).  Derived defaults: `sorted_set<uint32_t>`
+2⁶, `sorted_set<uint64_t>` and `sorted_map<int, int>` 2⁶,
+`sorted_set<std::string>` 2⁵ (unchanged — string separators make
+inner nodes big too), `sorted_map<int, 56-byte T>` 2³.  Note that in
+a *set* the separator keys are values themselves, so both node kinds
+grow together and leaves stay around 2⁵ even for big values; the
+`immer::box` advice continues to apply there.
+
+Measured against the old fixed `BL = 5` (100k random `unsigned`,
+controlled A/B): iteration −30% (7 µs), persistent insertion −6%,
+persistent single-op replace/erase −5%, resident memory −12%,
+transient build and lookups flat; the path-copy cost of a single
+persistent update grows +7% (1.9 kB vs 1.7 kB).  For a 64-byte-entry
+map the derived 2³ leaves cut the path-copy bytes per persistent
+update by **41%** (3.5 kB → 2.1 kB) — the structural-sharing win for
+version-heavy workloads — at the price of ~+35% slower single
+updates and ~+25% slower iteration (4× more leaves); workloads that
+prefer the reverse trade can pass `BL` explicitly.
 
 ## 6. Integration plan
 

@@ -48,10 +48,11 @@ class sorted_map_transient;
  * search, update performance and structural sharing.  It does so by
  * storing the data in contiguous chunks of :math:`2^{BL}` elements
  * ordered by key, indexed by inner nodes of :math:`2^{B}` children.
- * When storing big objects, the size of these contiguous chunks can
- * become too big, damaging performance.  If this is measured to be
- * problematic for a specific use-case, it can be solved by using a
- * `immer::box` to wrap the type `T`.
+ * By default, the capacity of the chunks is derived from the size of
+ * the elements, such that a chunk never occupies more memory than an
+ * inner node: small elements get long chunks, favouring locality,
+ * while big elements get short chunks, keeping updates cheap and
+ * structural sharing fine-grained.
  *
  * In contrast to `immer::map`, iteration happens in the order defined
  * by `Compare`, and the container supports order based queries like
@@ -69,12 +70,14 @@ class sorted_map_transient;
  * @endrst
  *
  */
-template <typename K,
-          typename T,
-          typename Compare       = std::less<K>,
-          typename MemoryPolicy  = default_memory_policy,
-          detail::bts::bits_t B  = default_bits,
-          detail::bts::bits_t BL = default_bits>
+template <
+    typename K,
+    typename T,
+    typename Compare      = std::less<K>,
+    typename MemoryPolicy = default_memory_policy,
+    detail::bts::bits_t B = default_bits,
+    detail::bts::bits_t BL =
+        detail::bts::derive_bits_leaf<std::pair<K, T>, K, MemoryPolicy, B>>
 class sorted_map
 {
     using value_t = std::pair<K, T>;

@@ -1074,6 +1074,29 @@ struct node
     }
 };
 
+// Byte-budgeted leaf capacity, in the spirit of
+// rbts::derive_bits_leaf: the largest power of two such that a full
+// leaf allocation does not exceed an inner node allocation.  Small
+// values get wide leaves, improving locality; big values get narrow
+// leaves, keeping path copies cheap and structural sharing
+// fine-grained.  Unlike a vector, which indexes into its leaves in
+// constant time, a sorted tree searches them, so the width is
+// additionally capped at twice the inner fanout.
+template <typename T, typename K, typename MP, bits_t B>
+constexpr bits_t derive_bits_leaf_aux()
+{
+    using node_t               = node<T, K, MP, B, B>;
+    constexpr auto sizeof_elem = sizeof(T);
+    constexpr auto space = node_t::max_sizeof_inner - node_t::sizeof_leaf_n(0u);
+    constexpr auto full_elems = space / sizeof_elem;
+    constexpr auto derived =
+        full_elems > 1u ? static_cast<bits_t>(log2(full_elems)) : bits_t{1};
+    return derived < B + 1u ? derived : B + 1u;
+}
+
+template <typename T, typename K, typename MP, bits_t B>
+constexpr bits_t derive_bits_leaf = derive_bits_leaf_aux<T, K, MP, B>();
+
 } // namespace bts
 } // namespace detail
 } // namespace immer
