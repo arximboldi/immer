@@ -20,6 +20,7 @@ add_executable(
   test_conversion.cpp
   test_circular_dependency_conversion.cpp
   test_table_box_recursive.cpp
+  test_sorted_containers.cpp
   test_for_docs.cpp
   test_containers_cereal.cpp
   test_hash_size.cpp

@@ -90,6 +90,16 @@ replaced by an identifier.  This identifier is a key into a
 Currently, ``immer-persist`` focuses on JSON as the serialization
 format and uses the ``cereal`` library internally. In principle, other
 formats and serialization libraries could be supported in the future.
+
+All the container kinds of the library are supported: vectors and
+flexible vectors, hash-based maps, sets and tables, boxes and arrays,
+and the sorted containers.  For the sorted containers, the inner
+nodes in the pool store only the identifiers of their children: the
+separator keys and the size augmentation of the B-tree are rederived
+while loading, which keeps the format compact and makes it impossible
+for a hand-edited pool to produce a container that violates the tree
+invariants --- the loader validates the structure and rejects
+corrupted pools.
 sharing across sessions.
 
 You can see in the output that the nodes of the trees that make up the

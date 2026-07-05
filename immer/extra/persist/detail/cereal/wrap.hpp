@@ -6,6 +6,7 @@
 // Bring in all known pools to be able to wrap all immer types
 #include <immer/extra/persist/detail/array/pool.hpp>
 #include <immer/extra/persist/detail/box/pool.hpp>
+#include <immer/extra/persist/detail/bts/traits.hpp>
 #include <immer/extra/persist/detail/champ/traits.hpp>
 #include <immer/extra/persist/detail/rbts/traits.hpp>
 

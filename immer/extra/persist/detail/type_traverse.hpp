@@ -4,6 +4,9 @@
 #include <immer/flex_vector.hpp>
 #include <immer/map.hpp>
 #include <immer/set.hpp>
+#include <immer/sorted_map.hpp>
+#include <immer/sorted_set.hpp>
+#include <immer/sorted_table.hpp>
 #include <immer/table.hpp>
 #include <immer/vector.hpp>
 
@@ -95,6 +98,41 @@ template <typename T,
           typename MemoryPolicy,
           immer::detail::hamts::bits_t B>
 struct get_inner_types_t<immer::table<T, KeyFn, Hash, Equal, MemoryPolicy, B>>
+    : single_type_t<T>
+{};
+
+template <typename T,
+          typename Compare,
+          typename MemoryPolicy,
+          immer::detail::bts::bits_t B,
+          immer::detail::bts::bits_t BL>
+struct get_inner_types_t<immer::sorted_set<T, Compare, MemoryPolicy, B, BL>>
+    : single_type_t<T>
+{};
+
+template <typename K,
+          typename T,
+          typename Compare,
+          typename MemoryPolicy,
+          immer::detail::bts::bits_t B,
+          immer::detail::bts::bits_t BL>
+struct get_inner_types_t<immer::sorted_map<K, T, Compare, MemoryPolicy, B, BL>>
+{
+    static auto apply()
+    {
+        return hana::concat(single_type_t<K>::apply(),
+                            single_type_t<T>::apply());
+    }
+};
+
+template <typename T,
+          typename KeyFn,
+          typename Compare,
+          typename MemoryPolicy,
+          immer::detail::bts::bits_t B,
+          immer::detail::bts::bits_t BL>
+struct get_inner_types_t<
+    immer::sorted_table<T, KeyFn, Compare, MemoryPolicy, B, BL>>
     : single_type_t<T>
 {};
 

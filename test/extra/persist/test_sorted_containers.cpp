@@ -1,0 +1,317 @@
+//
+// immer: immutable data structures for C++
+// Copyright (C) 2016, 2017, 2018 Juan Pedro Bolivar Puente
+//
+// This software is distributed under the Boost Software License, Version 1.0.
+// See accompanying file LICENSE or copy at http://boost.org/LICENSE_1_0.txt
+//
+
+#include <cstdint>
+
+#include <immer/extra/persist/detail/bts/input.hpp>
+#include <immer/extra/persist/detail/bts/output.hpp>
+#include <immer/extra/persist/detail/bts/traits.hpp>
+
+#include <immer/sorted_map.hpp>
+#include <immer/sorted_map_transient.hpp>
+#include <immer/sorted_set.hpp>
+#include <immer/sorted_set_transient.hpp>
+#include <immer/sorted_table.hpp>
+#include <immer/sorted_table_transient.hpp>
+
+#include <immer/map.hpp>
+#include <immer/vector.hpp>
+
+#include "utils.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <nlohmann/json.hpp>
+
+namespace {
+
+using namespace test;
+using json_t = nlohmann::json;
+
+auto gen_sorted_map(int count)
+{
+    auto t = immer::sorted_map<int, std::string>{}.transient();
+    for (auto i = 0; i < count; ++i) {
+        t.set(i * 2, fmt::format("_{}_", i));
+    }
+    return std::move(t).persistent();
+}
+
+struct item
+{
+    int id{};
+    std::string name{};
+
+    friend bool operator==(const item& a, const item& b)
+    {
+        return a.id == b.id && a.name == b.name;
+    }
+
+    template <class Archive>
+    void serialize(Archive& ar)
+    {
+        ar(CEREAL_NVP(id), CEREAL_NVP(name));
+    }
+};
+
+} // namespace
+
+TEST_CASE("Save and load a sorted map")
+{
+    using Container = immer::sorted_map<int, std::string>;
+
+    const auto value          = gen_sorted_map(300);
+    const auto [pool, val_id] = immer::persist::bts::add_to_pool(value, {});
+    const auto pool_str       = to_json(pool);
+
+    const auto loaded_pool =
+        from_json<immer::persist::bts::container_input_pool<Container>>(
+            pool_str);
+    auto loader = immer::persist::bts::container_loader{loaded_pool};
+
+    const auto loaded = loader.load(val_id);
+    REQUIRE(loaded == value);
+    REQUIRE(loaded.impl().check_tree());
+
+    // loading the same id again gives the same container cheaply
+    const auto loaded_2 = loader.load(val_id);
+    REQUIRE(loaded_2.identity() == loaded.identity());
+}
+
+TEST_CASE("Save and load an empty and a tiny sorted set")
+{
+    using Container = immer::sorted_set<std::string>;
+
+    const auto empty = Container{};
+    const auto tiny  = Container{"only"};
+
+    auto pool     = immer::persist::bts::container_output_pool<Container>{};
+    auto empty_id = immer::persist::node_id{};
+    auto tiny_id  = immer::persist::node_id{};
+    std::tie(pool, empty_id) = add_to_pool(empty, std::move(pool));
+    std::tie(pool, tiny_id)  = add_to_pool(tiny, std::move(pool));
+    const auto pool_str      = to_json(pool);
+
+    const auto loaded_pool =
+        from_json<immer::persist::bts::container_input_pool<Container>>(
+            pool_str);
+    auto loader = immer::persist::bts::container_loader{loaded_pool};
+
+    REQUIRE(loader.load(empty_id) == empty);
+    REQUIRE(loader.load(tiny_id) == tiny);
+}
+
+TEST_CASE("Derived sorted maps share nodes in the pool")
+{
+    const auto value   = gen_sorted_map(300);
+    const auto derived = value.set(100, "changed");
+
+    auto pool = immer::persist::bts::container_output_pool<
+        std::decay_t<decltype(value)>>{};
+    auto value_id              = immer::persist::node_id{};
+    auto derived_id            = immer::persist::node_id{};
+    std::tie(pool, value_id)   = add_to_pool(value, std::move(pool));
+    std::tie(pool, derived_id) = add_to_pool(derived, std::move(pool));
+    REQUIRE(value_id != derived_id);
+
+    // most nodes are shared: the second container adds only one path
+    const auto standalone_count = [&] {
+        auto p = immer::persist::bts::container_output_pool<
+            std::decay_t<decltype(value)>>{};
+        std::tie(p, std::ignore) = add_to_pool(value, std::move(p));
+        return p.leaves.size() + p.inners.size();
+    }();
+    const auto shared_count = pool.leaves.size() + pool.inners.size();
+    REQUIRE(shared_count < 2 * standalone_count);
+    REQUIRE(shared_count <= standalone_count + 4);
+
+    // loading both preserves the structural sharing
+    const auto loaded_pool = immer::persist::bts::to_input_pool(pool);
+    auto loader            = immer::persist::bts::container_loader{loaded_pool};
+    const auto loaded_value   = loader.load(value_id);
+    const auto loaded_derived = loader.load(derived_id);
+    REQUIRE(loaded_value == value);
+    REQUIRE(loaded_derived == derived);
+    REQUIRE(loaded_value.impl().root != loaded_derived.impl().root);
+}
+
+TEST_CASE("Save and load a sorted table")
+{
+    using Container = immer::sorted_table<item>;
+
+    auto t = Container{}.transient();
+    for (auto i = 0; i < 200; ++i) {
+        t.insert(item{i, fmt::format("n{}", i)});
+    }
+    const auto value = std::move(t).persistent();
+
+    const auto [pool, val_id] = immer::persist::bts::add_to_pool(value, {});
+    const auto pool_str       = to_json(pool);
+
+    const auto loaded_pool =
+        from_json<immer::persist::bts::container_input_pool<Container>>(
+            pool_str);
+    auto loader       = immer::persist::bts::container_loader{loaded_pool};
+    const auto loaded = loader.load(val_id);
+    REQUIRE(loaded == value);
+}
+
+TEST_CASE("A corrupted sorted pool can not produce a broken container")
+{
+    using Container = immer::sorted_set<int>;
+
+    auto s = Container{}.transient();
+    for (auto i = 0; i < 500; ++i) {
+        s.insert(i);
+    }
+    const auto value          = std::move(s).persistent();
+    const auto [pool, val_id] = immer::persist::bts::add_to_pool(value, {});
+    const auto pool_json      = json_t::parse(to_json(pool));
+
+    const auto expect_broken = [&](json_t broken) {
+        const auto loaded_pool =
+            from_json<immer::persist::bts::container_input_pool<Container>>(
+                broken.dump());
+        auto loader = immer::persist::bts::container_loader{loaded_pool};
+        REQUIRE_THROWS_AS(loader.load(val_id), immer::persist::pool_exception);
+    };
+
+    SECTION("disordered values are caught by the tree checker")
+    {
+        auto broken    = pool_json;
+        auto& leaves   = broken["value0"]["leaves"];
+        auto& one_leaf = leaves[0][1];
+        REQUIRE(one_leaf.size() >= 2);
+        std::swap(one_leaf[0], one_leaf[1]);
+        expect_broken(broken);
+    }
+
+    SECTION("unknown children ids")
+    {
+        auto broken                 = pool_json;
+        auto& inners                = broken["value0"]["inners"];
+        inners[0][1]["children"][0] = 9999;
+        expect_broken(broken);
+    }
+
+    SECTION("a cycle of inner nodes")
+    {
+        auto broken  = pool_json;
+        auto& inners = broken["value0"]["inners"];
+        // point the first inner at itself
+        inners[0][1]["children"][0] = inners[0][0];
+        expect_broken(broken);
+    }
+
+    SECTION("wrong bits parameters")
+    {
+        auto broken           = pool_json;
+        broken["value0"]["B"] = 3;
+        expect_broken(broken);
+    }
+}
+
+TEST_CASE("Transforming a sorted map preserves the tree when the keys are "
+          "untouched")
+{
+    using Container = immer::sorted_map<int, std::string>;
+
+    const auto value          = gen_sorted_map(300);
+    const auto [pool, val_id] = immer::persist::bts::add_to_pool(value, {});
+    const auto loaded_pool    = immer::persist::bts::to_input_pool(pool);
+
+    const auto xform = [](std::pair<int, std::string> p) {
+        return std::make_pair(p.first, p.second + "!");
+    };
+    auto loader = immer::persist::bts::container_loader<
+        Container,
+        immer::persist::bts::container_input_pool<Container>,
+        decltype(xform)>{loaded_pool, xform};
+
+    const auto loaded = loader.load(val_id);
+    REQUIRE(loaded.size() == value.size());
+    REQUIRE(loaded.at(0) == "_0_!");
+    REQUIRE(loaded.at(598) == "_299_!");
+    REQUIRE(loaded.impl().check_tree());
+}
+
+TEST_CASE("An order-breaking transformation is rejected")
+{
+    using Container = immer::sorted_map<int, std::string>;
+
+    const auto value          = gen_sorted_map(300);
+    const auto [pool, val_id] = immer::persist::bts::add_to_pool(value, {});
+    const auto loaded_pool    = immer::persist::bts::to_input_pool(pool);
+
+    const auto xform = [](std::pair<int, std::string> p) {
+        return std::make_pair(-p.first, p.second);
+    };
+    auto loader = immer::persist::bts::container_loader<
+        Container,
+        immer::persist::bts::container_input_pool<Container>,
+        decltype(xform)>{loaded_pool, xform};
+
+    REQUIRE_THROWS_AS(loader.load(val_id),
+                      immer::persist::bts::tree_corrupted_exception);
+}
+
+namespace {
+
+// the sorted containers are persistable through the automatic pool
+// machinery, like the hash-based ones
+struct doc
+{
+    BOOST_HANA_DEFINE_STRUCT(doc,
+                             (immer::sorted_map<int, std::string>, keyed),
+                             (immer::sorted_set<int>, marks),
+                             (immer::vector<std::string>, log),
+                             (immer::map<int, int>, meta));
+
+    friend bool operator==(const doc& a, const doc& b)
+    {
+        return a.keyed == b.keyed && a.marks == b.marks && a.log == b.log &&
+               a.meta == b.meta;
+    }
+
+    template <class Archive>
+    void serialize(Archive& ar)
+    {
+        ar(CEREAL_NVP(keyed),
+           CEREAL_NVP(marks),
+           CEREAL_NVP(log),
+           CEREAL_NVP(meta));
+    }
+};
+
+} // namespace
+
+TEST_CASE("Sorted containers work with the automatic pools")
+{
+    const auto value = doc{
+        gen_sorted_map(100),
+        [] {
+            auto s = immer::sorted_set<int>{}.transient();
+            for (auto i = 0; i < 100; ++i) {
+                s.insert(i * 3);
+            }
+            return std::move(s).persistent();
+        }(),
+        immer::vector<std::string>{"one", "two"},
+        immer::map<int, int>{{1, 10}, {2, 20}},
+    };
+
+    const auto pool_types =
+        immer::persist::detail::get_named_pools_for_hana_type<doc>();
+    const auto str    = to_json_with_auto_pool(value, pool_types);
+    const auto loaded = from_json_with_auto_pool<doc>(str, pool_types);
+    REQUIRE(loaded.keyed == value.keyed);
+    REQUIRE(loaded.marks == value.marks);
+    REQUIRE(loaded.log == value.log);
+    REQUIRE(loaded.meta == value.meta);
+    REQUIRE(loaded == value);
+}
