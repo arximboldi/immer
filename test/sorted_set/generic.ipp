@@ -169,6 +169,52 @@ TEST_CASE("sorted_set: transparent comparator lookups")
     CHECK(*v.lower_bound("key42") == "key42");
 }
 
+TEST_CASE("sorted_set: nth and rank")
+{
+    auto v = SORTED_SET_T<int>{};
+    for (auto i = 0; i < 200; ++i)
+        v = v.insert(i * 3);
+
+    CHECK(*v.nth(0) == 0);
+    CHECK(*v.nth(10) == 30);
+    CHECK(*v.nth(199) == 597);
+    CHECK(v.nth(200) == v.end());
+
+    CHECK(v.rank(-1) == 0u);
+    CHECK(v.rank(0) == 0u);
+    CHECK(v.rank(30) == 10u);
+    CHECK(v.rank(31) == 11u);
+    CHECK(v.rank(9999) == 200u);
+}
+
+TEST_CASE("sorted_set: take, drop and split")
+{
+    auto v = SORTED_SET_T<int>{};
+    for (auto i = 0; i < 200; ++i)
+        v = v.insert(i * 2);
+
+    auto t = v.take(50);
+    REQUIRE(t.impl().check_tree());
+    CHECK(t.size() == 50u);
+    CHECK(t.back() == 98);
+    CHECK(v.take(1000).identity() == v.identity());
+    CHECK(v.take(0).empty());
+
+    auto d = v.drop(50);
+    REQUIRE(d.impl().check_tree());
+    CHECK(d.size() == 150u);
+    CHECK(d.front() == 100);
+
+    auto parts = v.split(100);
+    REQUIRE(parts.first.impl().check_tree());
+    REQUIRE(parts.second.impl().check_tree());
+    CHECK(parts.first.size() == 50u);
+    CHECK(parts.second.size() == 150u);
+    CHECK(parts.first.back() == 98);
+    CHECK(parts.second.front() == 100);
+    CHECK(v.size() == 200u);
+}
+
 TEST_CASE("sorted_set: chunked algorithms")
 {
     auto v = SORTED_SET_T<int>{};

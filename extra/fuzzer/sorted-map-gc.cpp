@@ -27,7 +27,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
 {
     constexpr auto var_count = 8;
 
-    using map_t = immer::sorted_map<int, int, std::less<int>, gc_memory, 2u, 2u>;
+    using map_t =
+        immer::sorted_map<int, int, std::less<int>, gc_memory, 2u, 2u>;
 
     auto vars = std::array<map_t, var_count>{};
 
@@ -41,6 +42,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
             op_update,
             op_transient_set,
             op_transient_erase,
+            op_take,
+            op_drop,
+            op_split_left,
+            op_split_right,
+            op_nth,
             op_iterate,
             op_find,
             op_lower_bound,
@@ -70,6 +76,26 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
             t.erase(key);
             t.erase(key + 2);
             vars[dst] = t.persistent();
+            break;
+        }
+        case op_take:
+            vars[dst] = vars[src].take(static_cast<std::size_t>(key));
+            break;
+        case op_drop:
+            vars[dst] = vars[src].drop(static_cast<std::size_t>(key));
+            break;
+        case op_split_left:
+            vars[dst] = vars[src].split(key).first;
+            break;
+        case op_split_right:
+            vars[dst] = vars[src].split(key).second;
+            break;
+        case op_nth: {
+            auto i  = static_cast<std::size_t>(key);
+            auto it = vars[src].nth(i);
+            assert(i >= vars[src].size() ? it == vars[src].end()
+                                         : vars[src].rank(it->first) == i);
+            (void) it;
             break;
         }
         case op_iterate: {

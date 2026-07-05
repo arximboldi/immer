@@ -53,6 +53,8 @@ class sorted_set_transient;
  * `lower_bound` and `upper_bound`.  In exchange, lookup and update
  * cost :math:`O(\log{}n)` instead of effectively constant time.
  *
+ * The container can hold at most :math:`2^{32} - 1` elements.
+ *
  * **Example**
  *   .. literalinclude:: ../example/sorted-set/intro.cpp
  *      :language: c++
@@ -306,6 +308,90 @@ public:
     IMMER_NODISCARD iterator upper_bound(const Key& value) const
     {
         return {impl_, value, typename iterator::upper_bound_t{}};
+    }
+
+    /*!
+     * Returns an iterator pointing at the `i`-th smallest element, or
+     * `end()` when `i >= size()`.  It does not allocate memory and
+     * its complexity is @f$ O(\log{}n) @f$.
+     */
+    IMMER_NODISCARD iterator nth(size_type i) const
+    {
+        return {impl_, i, typename iterator::nth_t{}};
+    }
+
+    /*!
+     * Returns the number of elements that are less than `value`.  It
+     * does not allocate memory and its complexity is
+     * @f$ O(\log{}n) @f$.
+     */
+    IMMER_NODISCARD size_type rank(const T& value) const
+    {
+        return impl_.rank(value);
+    }
+
+    /*!
+     * Returns the number of elements that are less than `value`.  It
+     * does not allocate memory and its complexity is
+     * @f$ O(\log{}n) @f$.
+     *
+     * This overload participates in overload resolution only if
+     * `Compare::is_transparent` is valid and denotes a type.
+     */
+    template <typename Key,
+              typename U = Compare,
+              typename   = typename U::is_transparent>
+    IMMER_NODISCARD size_type rank(const Key& value) const
+    {
+        return impl_.rank(value);
+    }
+
+    /*!
+     * Returns a set containing only the `n` smallest elements,
+     * sharing as much structure as possible with this one.  When
+     * `n >= size()` it returns this same set.  It may allocate memory
+     * and its complexity is @f$ O(\log{}n) @f$.
+     */
+    IMMER_NODISCARD sorted_set take(size_type n) const { return impl_.take(n); }
+
+    /*!
+     * Returns a set without the `n` smallest elements, sharing as
+     * much structure as possible with this one.  When `n >= size()`
+     * it returns an empty set.  It may allocate memory and its
+     * complexity is @f$ O(\log{}n) @f$.
+     */
+    IMMER_NODISCARD sorted_set drop(size_type n) const { return impl_.drop(n); }
+
+    /*!
+     * Returns a pair of sets containing, respectively, the elements
+     * before `value` and the elements equivalent to or after `value`,
+     * sharing as much structure as possible with this one.  It may
+     * allocate memory and its complexity is @f$ O(\log{}n) @f$.
+     */
+    IMMER_NODISCARD std::pair<sorted_set, sorted_set>
+    split(const T& value) const
+    {
+        auto parts = impl_.split(value);
+        return {std::move(parts.first), std::move(parts.second)};
+    }
+
+    /*!
+     * Returns a pair of sets containing, respectively, the elements
+     * before `value` and the elements equivalent to or after `value`,
+     * sharing as much structure as possible with this one.  It may
+     * allocate memory and its complexity is @f$ O(\log{}n) @f$.
+     *
+     * This overload participates in overload resolution only if
+     * `Compare::is_transparent` is valid and denotes a type.
+     */
+    template <typename Key,
+              typename U = Compare,
+              typename   = typename U::is_transparent>
+    IMMER_NODISCARD std::pair<sorted_set, sorted_set>
+    split(const Key& value) const
+    {
+        auto parts = impl_.split(value);
+        return {std::move(parts.first), std::move(parts.second)};
     }
 
     /*!

@@ -271,6 +271,71 @@ TEST_CASE("sorted_map: transparent comparator lookups")
     CHECK(v.upper_bound("key99") == v.end());
 }
 
+TEST_CASE("sorted_map: nth and rank")
+{
+    auto v = SORTED_MAP_T<int, int>{};
+    for (auto i = 0; i < 200; ++i)
+        v = v.set(i * 3, i);
+
+    CHECK(v.nth(0)->first == 0);
+    CHECK(v.nth(10)->first == 30);
+    CHECK(v.nth(199)->first == 597);
+    CHECK(v.nth(200) == v.end());
+    CHECK(v.nth(4200) == v.end());
+
+    CHECK(v.rank(-1) == 0u);
+    CHECK(v.rank(0) == 0u);
+    CHECK(v.rank(1) == 1u);
+    CHECK(v.rank(30) == 10u);
+    CHECK(v.rank(31) == 11u);
+    CHECK(v.rank(9999) == 200u);
+
+    auto it = v.nth(100);
+    auto n  = std::size_t{};
+    for (auto e = v.end(); it != e; ++it)
+        ++n;
+    CHECK(n == 100u);
+}
+
+TEST_CASE("sorted_map: take, drop and split")
+{
+    auto v = SORTED_MAP_T<int, int>{};
+    for (auto i = 0; i < 200; ++i)
+        v = v.set(i * 2, i);
+
+    auto t = v.take(50);
+    REQUIRE(t.impl().check_tree());
+    CHECK(t.size() == 50u);
+    CHECK(t.back().first == 98);
+    CHECK(t.find(100) == nullptr);
+    CHECK(v.take(200).identity() == v.identity());
+    CHECK(v.take(1000).identity() == v.identity());
+    CHECK(v.take(0).empty());
+
+    auto d = v.drop(50);
+    REQUIRE(d.impl().check_tree());
+    CHECK(d.size() == 150u);
+    CHECK(d.front().first == 100);
+    CHECK(v.drop(0).identity() == v.identity());
+    CHECK(v.drop(1000).empty());
+
+    auto parts = v.split(100);
+    REQUIRE(parts.first.impl().check_tree());
+    REQUIRE(parts.second.impl().check_tree());
+    CHECK(parts.first.size() == 50u);
+    CHECK(parts.second.size() == 150u);
+    CHECK(parts.first.back().first == 98);
+    CHECK(parts.second.front().first == 100);
+
+    auto odd = v.split(101);
+    CHECK(odd.first.size() == 51u);
+    CHECK(odd.second.front().first == 102);
+
+    // slicing preserves the original
+    CHECK(v.size() == 200u);
+    REQUIRE(v.impl().check_tree());
+}
+
 TEST_CASE("sorted_map: chunked algorithms")
 {
     auto v = SORTED_MAP_T<int, int>{};

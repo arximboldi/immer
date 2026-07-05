@@ -58,6 +58,8 @@ class sorted_map_transient;
  * `lower_bound` and `upper_bound`.  In exchange, lookup and update
  * cost :math:`O(\log{}n)` instead of effectively constant time.
  *
+ * The container can hold at most :math:`2^{32} - 1` elements.
+ *
  * **Example**
  *   .. literalinclude:: ../example/sorted-map/intro.cpp
  *      :language: c++
@@ -428,6 +430,87 @@ public:
     IMMER_NODISCARD iterator upper_bound(const Key& k) const
     {
         return {impl_, k, typename iterator::upper_bound_t{}};
+    }
+
+    /*!
+     * Returns an iterator pointing at the entry with the `i`-th
+     * smallest key, or `end()` when `i >= size()`.  It does not
+     * allocate memory and its complexity is @f$ O(\log{}n) @f$.
+     */
+    IMMER_NODISCARD iterator nth(size_type i) const
+    {
+        return {impl_, i, typename iterator::nth_t{}};
+    }
+
+    /*!
+     * Returns the number of entries whose key is less than `k`.  It
+     * does not allocate memory and its complexity is
+     * @f$ O(\log{}n) @f$.
+     */
+    IMMER_NODISCARD size_type rank(const K& k) const { return impl_.rank(k); }
+
+    /*!
+     * Returns the number of entries whose key is less than `k`.  It
+     * does not allocate memory and its complexity is
+     * @f$ O(\log{}n) @f$.
+     *
+     * This overload participates in overload resolution only if
+     * `Compare::is_transparent` is valid and denotes a type.
+     */
+    template <typename Key,
+              typename U = Compare,
+              typename   = typename U::is_transparent>
+    IMMER_NODISCARD size_type rank(const Key& k) const
+    {
+        return impl_.rank(k);
+    }
+
+    /*!
+     * Returns a map containing only the `n` entries with the smallest
+     * keys, sharing as much structure as possible with this one.
+     * When `n >= size()` it returns this same map.  It may allocate
+     * memory and its complexity is @f$ O(\log{}n) @f$.
+     */
+    IMMER_NODISCARD sorted_map take(size_type n) const { return impl_.take(n); }
+
+    /*!
+     * Returns a map without the `n` entries with the smallest keys,
+     * sharing as much structure as possible with this one.  When
+     * `n >= size()` it returns an empty map.  It may allocate memory
+     * and its complexity is @f$ O(\log{}n) @f$.
+     */
+    IMMER_NODISCARD sorted_map drop(size_type n) const { return impl_.drop(n); }
+
+    /*!
+     * Returns a pair of maps containing, respectively, the entries
+     * with keys before `k` and the entries with keys equivalent to or
+     * after `k`, sharing as much structure as possible with this one.
+     * It may allocate memory and its complexity is
+     * @f$ O(\log{}n) @f$.
+     */
+    IMMER_NODISCARD std::pair<sorted_map, sorted_map> split(const K& k) const
+    {
+        auto parts = impl_.split(k);
+        return {std::move(parts.first), std::move(parts.second)};
+    }
+
+    /*!
+     * Returns a pair of maps containing, respectively, the entries
+     * with keys before `k` and the entries with keys equivalent to or
+     * after `k`, sharing as much structure as possible with this one.
+     * It may allocate memory and its complexity is
+     * @f$ O(\log{}n) @f$.
+     *
+     * This overload participates in overload resolution only if
+     * `Compare::is_transparent` is valid and denotes a type.
+     */
+    template <typename Key,
+              typename U = Compare,
+              typename   = typename U::is_transparent>
+    IMMER_NODISCARD std::pair<sorted_map, sorted_map> split(const Key& k) const
+    {
+        auto parts = impl_.split(k);
+        return {std::move(parts.first), std::move(parts.second)};
     }
 
     /*!
