@@ -184,6 +184,93 @@ TEST_CASE("sorted_set: transparent comparator lookups")
     CHECK(*v.lower_bound("key42") == "key42");
 }
 
+namespace {
+
+// orders pairs, and tells them apart from a number by their first
+// component only: a number is equivalent to a whole run of pairs
+struct partial_less
+{
+    using is_transparent = void;
+
+    using pair_t = std::pair<int, int>;
+
+    bool operator()(const pair_t& a, const pair_t& b) const { return a < b; }
+    bool operator()(const pair_t& a, int b) const { return a.first < b; }
+    bool operator()(int a, const pair_t& b) const { return a < b.first; }
+};
+
+} // namespace
+
+TEST_CASE("sorted_set: lookups with keys equivalent to many values")
+{
+    using pair_t = std::pair<int, int>;
+    using set_t  = SORTED_SET_T<pair_t, partial_less>;
+
+    auto v      = set_t{};
+    auto oracle = std::set<pair_t, partial_less>{};
+
+    auto check = [&] {
+        REQUIRE(v.impl().check_tree());
+        REQUIRE(v.size() == oracle.size());
+        for (auto k = -1; k <= 21; ++k) {
+            auto lower = oracle.lower_bound(k);
+            auto upper = oracle.upper_bound(k);
+            auto rank  = static_cast<std::size_t>(
+                std::distance(oracle.begin(), lower));
+            auto run = static_cast<std::size_t>(std::distance(lower, upper));
+
+            REQUIRE(v.rank(k) == rank);
+            REQUIRE(v.lower_bound(k) == v.nth(rank));
+            REQUIRE(v.upper_bound(k) == v.nth(rank + run));
+            REQUIRE(v.count(k) == (run > 0u ? 1u : 0u));
+            if (run > 0u) {
+                REQUIRE(v.find(k) != nullptr);
+                REQUIRE(v.find(k)->first == k);
+            } else {
+                REQUIRE(v.find(k) == nullptr);
+            }
+            auto parts = v.split(k);
+            REQUIRE(parts.first.size() == rank);
+            REQUIRE(parts.second.size() == v.size() - rank);
+            REQUIRE(parts.first.impl().check_tree());
+            REQUIRE(parts.second.impl().check_tree());
+        }
+    };
+
+    for (auto major = 0; major < 20; ++major) {
+        for (auto minor = 0; minor < 60; ++minor) {
+            v = std::move(v).insert({major, minor});
+            oracle.insert({major, minor});
+        }
+    }
+    check();
+
+    // erasing leaves separators behind that are in no node anymore,
+    // some inside of what remains of a run, some where one has gone
+    for (auto major = 1; major < 20; major += 2) {
+        for (auto minor = 1; minor < 60; ++minor) {
+            v = std::move(v).erase({major, minor});
+            oracle.erase({major, minor});
+        }
+    }
+    check();
+    for (auto major = 0; major < 20; major += 4) {
+        for (auto minor = 0; minor < 60; ++minor) {
+            v = std::move(v).erase({major, minor});
+            oracle.erase({major, minor});
+        }
+    }
+    check();
+    for (auto major = 1; major < 20; major += 2) {
+        for (auto minor = 0; minor < 59; ++minor) {
+            v = v.insert({major, minor}).erase({major, 59});
+            oracle.insert({major, minor});
+            oracle.erase({major, 59});
+        }
+    }
+    check();
+}
+
 TEST_CASE("sorted_set: nth and rank")
 {
     auto v = SORTED_SET_T<int>{};

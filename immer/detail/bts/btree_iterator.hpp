@@ -149,7 +149,8 @@ private:
         auto p   = t.root;
         path_[0] = p;
         for (auto l = count_t{0}; l < depth_; ++l) {
-            off_[l]       = tree_t::inner_index(p, k);
+            off_[l]       = upper ? tree_t::inner_index(p, k)
+                                  : tree_t::inner_index_lower(p, k);
             p             = p->children()[off_[l]];
             path_[l + 1u] = p;
         }

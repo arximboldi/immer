@@ -354,8 +354,18 @@ struct btree
             node_t::delete_deep(root, depth);
     }
 
-    // index of the child of `p` whose subtree may contain key `k`,
-    // this is, the number of separators s such that `s <= k`
+    // A key of the type of the keys of the tree is equivalent to one
+    // of them at most, but a key of some other type may only tell
+    // some of them apart and be equivalent to a whole run of them,
+    // one that separators may fall inside of.  Finding where such a
+    // run ends takes descending past the separators that are not
+    // greater than the key, and finding where it starts, past the
+    // ones that are less than it only.
+
+    // index of the last child of `p` whose subtree may contain a key
+    // that is not greater than `k`, this is, the number of separators
+    // s such that `s <= k`; the one and only child that may contain
+    // `k` itself when it is of the type of the keys
     template <typename Key>
     static count_t inner_index(const node_t* p, const Key& k)
     {
@@ -375,6 +385,34 @@ struct btree
                 hi = mid;
             else
                 lo = mid + 1u;
+        }
+        return lo;
+    }
+
+    // index of the first child of `p` whose subtree may contain a key
+    // that is not less than `k`, this is, the number of separators s
+    // such that `s < k`; all the keys of that child may still be less
+    // than `k`, the first one that is not being the next one after
+    // them
+    template <typename Key>
+    static count_t inner_index_lower(const node_t* p, const Key& k)
+    {
+        auto keys = p->keys();
+        if (linear_search) {
+            auto n = p->count() - 1u;
+            auto i = count_t{0};
+            while (i < n && Compare{}(keys[i], k))
+                ++i;
+            return i;
+        }
+        auto lo = count_t{0};
+        auto hi = p->count() - 1u;
+        while (lo < hi) {
+            auto mid = (lo + hi) / 2u;
+            if (Compare{}(keys[mid], k))
+                lo = mid + 1u;
+            else
+                hi = mid;
         }
         return lo;
     }
@@ -429,22 +467,55 @@ struct btree
         return lo;
     }
 
+    // the first value whose key is not less than `k`, if any
     template <typename Key>
-    const node_t* leaf_for(const Key& k) const
+    const T* lower_ptr(const Key& k) const
     {
-        auto p = root;
-        for (auto level = depth; level > 0u; --level)
-            p = p->children()[inner_index(p, k)];
-        return p;
+        auto p          = root;
+        auto next       = static_cast<const node_t*>(nullptr);
+        auto next_level = count_t{0};
+        for (auto level = depth; level > 0u; --level) {
+            auto idx = inner_index_lower(p, k);
+            if (idx + 1u < p->count()) {
+                next       = p->children()[idx + 1u];
+                next_level = level - 1u;
+            }
+            p = p->children()[idx];
+        }
+        auto idx = leaf_index(p, k);
+        if (idx < p->count())
+            return p->values() + idx;
+        if (!next)
+            return nullptr;
+        for (; next_level > 0u; --next_level)
+            next = next->children()[0];
+        return next->values();
+    }
+
+    // the value under `k`, or the first of those that are equivalent
+    // to it, if any
+    template <typename Key>
+    const T* lookup(const Key& k) const
+    {
+        if (std::is_same<Key, key_t>::value) {
+            auto p = root;
+            for (auto level = depth; level > 0u; --level)
+                p = p->children()[inner_index(p, k)];
+            auto idx = leaf_index(p, k);
+            return idx < p->count() && !Compare{}(k, KeyFn{}(p->values()[idx]))
+                       ? p->values() + idx
+                       : nullptr;
+        }
+        auto v = lower_ptr(k);
+        return v && !Compare{}(k, KeyFn{}(*v)) ? v : nullptr;
     }
 
     template <typename Project, typename Default, typename Key>
     decltype(auto) get(const Key& k) const
     {
-        auto p   = leaf_for(k);
-        auto idx = leaf_index(p, k);
-        if (idx < p->count() && !Compare{}(k, KeyFn{}(p->values()[idx])))
-            return Project{}(p->values()[idx]);
+        auto v = lookup(k);
+        if (v)
+            return Project{}(*v);
         else
             return Default{}();
     }
@@ -1563,7 +1634,7 @@ struct btree
     {
         if (level == 0u)
             return split_leaf(p, leaf_index(p, k));
-        auto idx = inner_index(p, k);
+        auto idx = inner_index_lower(p, k);
         auto sub = do_split(p->children()[idx], level - 1u, k);
         return combine_split(p, level, idx, sub);
     }
@@ -1634,7 +1705,7 @@ struct btree
         auto level = depth;
         auto acc   = size_t{0};
         while (level > 0u) {
-            auto idx = inner_index(p, k);
+            auto idx = inner_index_lower(p, k);
             if (idx > 0u)
                 acc += p->sizes()[idx - 1u];
             p = p->children()[idx];
