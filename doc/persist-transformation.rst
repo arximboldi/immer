@@ -426,3 +426,39 @@ of the nested vectors has been preserved:
 
 We can see that the ``[2, ["_1_", "_2_"]]`` node is still being reused
 in the two vectors.
+
+
+Sorted containers
+~~~~~~~~~~~~~~~~~
+
+The sorted containers, that is `sorted_set
+<containers.html#sorted-set>`_, `sorted_map
+<containers.html#sorted-map>`_ and `sorted_table
+<containers.html#sorted-table>`_, are transformed like the hash-based
+ones: the transforming function must also handle an argument of type
+``immer::persist::target_container_type_request``, returning an empty
+container of the type to transform into, because there is no way to
+tell how the new keys are to be compared otherwise.  There are two
+things to take care of:
+
+- The transformation must preserve the relative order of the
+  elements.  For a map, leaving the keys alone is always safe.  A
+  transformation that does not is rejected with an exception.
+
+- The new container must have the same ``B`` and ``BL`` parameters as
+  the one it is made from, as the nodes of the pool are kept as they
+  are.  By default, ``BL`` is derived from the size of the elements,
+  so when the transformation changes that size, the parameters have
+  to be taken from the original container explicitly:
+
+.. literalinclude:: ../test/extra/persist/test_sorted_containers.cpp
+   :language: c++
+   :start-after: start-sorted-transformation-types
+   :end-before:  end-sorted-transformation-types
+
+With that, the transformation is described and applied as usual:
+
+.. literalinclude:: ../test/extra/persist/test_sorted_containers.cpp
+   :language: c++
+   :start-after: start-sorted-transformation
+   :end-before:  end-sorted-transformation

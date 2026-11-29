@@ -146,6 +146,9 @@ class sorted_table
         detail::bts::btree<value_t, KeyFn, Compare, MemoryPolicy, B, BL>;
 
 public:
+    static constexpr auto bits      = B;
+    static constexpr auto bits_leaf = BL;
+
     using key_type        = K;
     using mapped_type     = T;
     using value_type      = T;

@@ -14,6 +14,7 @@
 
 #include <immer/extra/cereal/immer_sorted_map.hpp>
 #include <immer/extra/cereal/immer_sorted_set.hpp>
+#include <immer/extra/persist/transform.hpp>
 
 #include <immer/sorted_map.hpp>
 #include <immer/sorted_map_transient.hpp>
@@ -397,6 +398,89 @@ TEST_CASE("An order-breaking transformation is rejected")
 
     REQUIRE_THROWS_AS(loader.load(val_id),
                       immer::persist::bts::tree_corrupted_exception);
+}
+
+namespace {
+
+template <class Container>
+struct direct_container_policy : immer::persist::value0_serialize_t
+{
+    template <class T>
+    auto get_pool_types(const T&) const
+    {
+        return boost::hana::tuple_t<Container>;
+    }
+};
+
+} // namespace
+
+TEST_CASE("Transforming a sorted map into values of another size")
+{
+    // include:start-sorted-transformation-types
+    using old_map_t = immer::sorted_map<std::string, int>;
+    using new_map_t = immer::sorted_map<std::string,
+                                        std::string,
+                                        std::less<std::string>,
+                                        immer::default_memory_policy,
+                                        old_map_t::bits,
+                                        old_map_t::bits_leaf>;
+    // include:end-sorted-transformation-types
+
+    // on its own, a map of bigger entries would pick narrower leaves
+    using default_map_t = immer::sorted_map<std::string, std::string>;
+    static_assert(default_map_t::bits_leaf != old_map_t::bits_leaf, "");
+
+    auto value = old_map_t{};
+    for (auto i = 0; i < 100; ++i) {
+        value = std::move(value).set(fmt::format("{:03}", i), i);
+    }
+    const auto pools = immer::persist::get_output_pools(
+        value, direct_container_policy<old_map_t>{});
+
+    SECTION("with the parameters of the original")
+    {
+        // include:start-sorted-transformation
+        const auto conversion_map = hana::make_map(hana::make_pair(
+            hana::type_c<old_map_t>,
+            hana::overload(
+                [](const std::pair<std::string, int>& item) {
+                    return std::make_pair(item.first,
+                                          fmt::format("_{}_", item.second));
+                },
+                [](immer::persist::target_container_type_request) {
+                    return new_map_t{};
+                })));
+
+        auto transformed_pools =
+            immer::persist::transform_output_pool(pools, conversion_map);
+        const auto new_value =
+            immer::persist::convert_container(pools, transformed_pools, value);
+        // include:end-sorted-transformation
+
+        REQUIRE(new_value.impl().check_tree());
+        REQUIRE(new_value.size() == 100);
+        REQUIRE(new_value.at("042") == "_42_");
+    }
+
+    SECTION("with the parameters derived for the new values")
+    {
+        const auto conversion_map = hana::make_map(hana::make_pair(
+            hana::type_c<old_map_t>,
+            hana::overload(
+                [](const std::pair<std::string, int>& item) {
+                    return std::make_pair(item.first,
+                                          fmt::format("_{}_", item.second));
+                },
+                [](immer::persist::target_container_type_request) {
+                    return default_map_t{};
+                })));
+
+        auto transformed_pools =
+            immer::persist::transform_output_pool(pools, conversion_map);
+        REQUIRE_THROWS_AS(
+            immer::persist::convert_container(pools, transformed_pools, value),
+            immer::persist::bts::incompatible_bits_parameters);
+    }
 }
 
 namespace {

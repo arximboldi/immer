@@ -107,6 +107,9 @@ class sorted_set
     using impl_t = detail::bts::btree<T, key_fn, Compare, MemoryPolicy, B, BL>;
 
 public:
+    static constexpr auto bits      = B;
+    static constexpr auto bits_leaf = BL;
+
     using key_type        = T;
     using value_type      = T;
     using size_type       = detail::bts::size_t;

@@ -152,6 +152,9 @@ class sorted_map
         detail::bts::btree<value_t, key_fn, Compare, MemoryPolicy, B, BL>;
 
 public:
+    static constexpr auto bits      = B;
+    static constexpr auto bits_leaf = BL;
+
     using key_type        = K;
     using mapped_type     = T;
     using value_type      = std::pair<K, T>;

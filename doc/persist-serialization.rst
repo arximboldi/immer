@@ -100,7 +100,17 @@ while loading, which keeps the format compact and makes it impossible
 for a hand-edited pool to produce a container that violates the tree
 invariants --- the loader validates the structure and rejects
 corrupted pools.
-sharing across sessions.
+
+.. warning:: The pools of vectors, flexible vectors and sorted
+   containers record the ``B`` and ``BL`` parameters of the container
+   they were saved from, and can only be loaded into a container with
+   the same ones.  By default, ``BL`` is derived from the size of the
+   elements, so it changes whenever that size does: when a member is
+   added to the element type, or when the program is built for
+   another platform.  A container whose pool has to outlive such
+   changes must set both parameters explicitly, as in
+   ``immer::sorted_set<T, std::less<T>, immer::default_memory_policy,
+   5, 4>``.
 
 You can see in the output that the nodes of the trees that make up the
 ``immer`` containers are directly represented in the JSON and, because
