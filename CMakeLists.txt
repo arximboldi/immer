@@ -150,6 +150,10 @@ target_sources(immer PUBLIC FILE_SET HEADERS
     immer/detail/arrays/no_capacity.hpp
     immer/detail/arrays/node.hpp
     immer/detail/arrays/with_capacity.hpp
+    immer/detail/bts/bits.hpp
+    immer/detail/bts/btree.hpp
+    immer/detail/bts/btree_iterator.hpp
+    immer/detail/bts/node.hpp
     immer/detail/combine_standard_layout.hpp
     immer/detail/hamts/bits.hpp
     immer/detail/hamts/champ.hpp
@@ -184,6 +188,10 @@ target_sources(immer PUBLIC FILE_SET HEADERS
     immer/extra/persist/detail/alias.hpp
     immer/extra/persist/detail/array/pool.hpp
     immer/extra/persist/detail/box/pool.hpp
+    immer/extra/persist/detail/bts/input.hpp
+    immer/extra/persist/detail/bts/output.hpp
+    immer/extra/persist/detail/bts/pool.hpp
+    immer/extra/persist/detail/bts/traits.hpp
     immer/extra/persist/detail/cereal/compact_map.hpp
     immer/extra/persist/detail/cereal/input_archive_util.hpp
     immer/extra/persist/detail/cereal/persistable.hpp
@@ -235,7 +243,14 @@ target_sources(immer PUBLIC FILE_SET HEADERS
     immer/refcount/unsafe_refcount_policy.hpp
     immer/set.hpp
     immer/set_transient.hpp
+    immer/sorted_map.hpp
+    immer/sorted_map_transient.hpp
+    immer/sorted_set.hpp
+    immer/sorted_set_transient.hpp
+    immer/sorted_table.hpp
+    immer/sorted_table_transient.hpp
     immer/table.hpp
+    immer/table_key_fn.hpp
     immer/table_transient.hpp
     immer/transience/gc_transience_policy.hpp
     immer/transience/no_transience_policy.hpp
