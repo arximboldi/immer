@@ -266,6 +266,28 @@ TEST_CASE("Sorted pools can be made by hand")
     CHECK(p.load(root) == handmade_pool::container_t{1, 2, 3, 4, 5});
 }
 
+TEST_CASE("A sorted pool with a node of two kinds is rejected")
+{
+    auto p           = handmade_pool{};
+    const auto left  = p.leaf({1, 2});
+    const auto right = p.leaf({3, 4, 5});
+    const auto root  = p.inner({left, right});
+
+    SECTION("an inner node that is also a leaf")
+    {
+        // read as a leaf, this would be a valid tree, just another one
+        p.pool.leaves =
+            std::move(p.pool.leaves).set(root, {immer::array<int>{7, 8, 9}});
+        REQUIRE_THROWS_AS(p.load(root), immer::persist::pool_exception);
+    }
+
+    SECTION("a leaf that is also an inner node")
+    {
+        p.pool.inners = std::move(p.pool.inners).set(right, {{left}});
+        REQUIRE_THROWS_AS(p.load(root), immer::persist::pool_exception);
+    }
+}
+
 TEST_CASE("A sorted pool reaching a node through many paths is rejected")
 {
     // every level multiplies the number of paths to the leaf by four,

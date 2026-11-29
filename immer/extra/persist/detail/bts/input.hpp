@@ -42,6 +42,16 @@ public:
     }
 };
 
+class ambiguous_node_id : public pool_exception
+{
+public:
+    explicit ambiguous_node_id(node_id id)
+        : pool_exception{
+              fmt::format("Node ID {} is both a leaf and an inner node", id)}
+    {
+    }
+};
+
 class tree_too_deep_exception : public pool_exception
 {
 public:
@@ -287,10 +297,16 @@ private:
             return *p;
         }
         auto depth = [&]() -> count_t {
+            auto* p = pool_.inners.find(id);
             if (pool_.leaves.count(id)) {
+                // every node gets here before it is loaded; picking
+                // one of the two would silently load some other tree
+                if (p) {
+                    throw ambiguous_node_id{id};
+                }
                 return 0u;
             }
-            if (auto* p = pool_.inners.find(id)) {
+            if (p) {
                 if (loading_nodes.count(id)) {
                     throw pool_has_cycles{id};
                 }
