@@ -46,8 +46,8 @@ namespace bts {
 template <typename T, typename K, typename MemoryPolicy, bits_t B, bits_t BL>
 struct node
 {
-    static_assert(B >= 2u && B <= 16u, "");
-    static_assert(BL >= 1u && BL <= 16u, "");
+    static_assert(B >= 2u && B <= max_bits, "");
+    static_assert(BL >= 1u && BL <= max_bits, "");
 
     using node_t      = node;
     using memory      = MemoryPolicy;
@@ -1091,7 +1091,8 @@ struct node
 // leaves, keeping path copies cheap and structural sharing
 // fine-grained.  Unlike a vector, which indexes into its leaves in
 // constant time, a sorted tree searches them, so the width is
-// additionally capped at twice the inner fanout.
+// additionally capped at twice the inner fanout, and at the widest
+// node supported.
 template <typename T, typename K, typename MP, bits_t B>
 constexpr bits_t derive_bits_leaf_aux()
 {
@@ -1101,7 +1102,8 @@ constexpr bits_t derive_bits_leaf_aux()
     constexpr auto full_elems = space / sizeof_elem;
     constexpr auto derived =
         full_elems > 1u ? static_cast<bits_t>(log2(full_elems)) : bits_t{1};
-    return derived < B + 1u ? derived : B + 1u;
+    constexpr auto cap = B + 1u < max_bits ? B + 1u : max_bits;
+    return derived < cap ? derived : cap;
 }
 
 template <typename T, typename K, typename MP, bits_t B>

@@ -24,6 +24,9 @@ using count_t = std::uint32_t;
 // hold at 2^32 - 1.
 using local_size_t = std::uint32_t;
 
+// Widest nodes supported, of either kind, as a number of bits.
+constexpr bits_t max_bits = 16u;
+
 template <bits_t B, typename T = count_t>
 constexpr T branches = T{1u} << B;
 

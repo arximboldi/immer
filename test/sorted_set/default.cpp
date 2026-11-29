@@ -34,5 +34,22 @@ static_assert(
     bits_leaf_of<immer::sorted_set<std::array<char, 250>, std::less<>>> == 5,
     "");
 
+// nor does the leaf width ever exceed that of the widest node there
+// is, which the widest inner nodes would otherwise allow
+using widest_set_t =
+    immer::sorted_set<char, std::less<char>, immer::default_memory_policy, 16>;
+static_assert(bits_leaf_of<widest_set_t> == 16, "");
+
 #define SORTED_SET_T ::immer::sorted_set
 #include "generic.ipp"
+
+TEST_CASE("sorted_set: widest nodes")
+{
+    auto s = widest_set_t{};
+    for (auto c : {'i', 'm', 'm', 'e', 'r'})
+        s = std::move(s).insert(c);
+    REQUIRE(s.impl().check_tree());
+    CHECK(s.size() == 4u);
+    CHECK(s.count('e') == 1u);
+    CHECK(s.count('x') == 0u);
+}
