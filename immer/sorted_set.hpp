@@ -58,6 +58,17 @@ class sorted_set_transient;
  *
  * The container can hold at most :math:`2^{32} - 1` elements.
  *
+ * .. warning:: The inner nodes keep copies of some of the elements
+ *    to guide the search, and those copies may outlive the element
+ *    they were taken from: one that is erased or replaced can stay
+ *    there for as long as the container, or any other one derived
+ *    from it, exists.  Elements must therefore own everything that
+ *    they are compared by --- one that views memory held elsewhere,
+ *    like a `std::string_view`, is only safe while that memory
+ *    outlives all those containers --- and `Compare` must keep
+ *    giving the same answers for them, which rules out ordering by
+ *    data kept on the side that changes over time.
+ *
  * **Example**
  *   .. literalinclude:: ../example/sorted-set/intro.cpp
  *      :language: c++

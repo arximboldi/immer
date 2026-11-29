@@ -60,6 +60,19 @@ class sorted_table_transient;
  *
  * The container can hold at most :math:`2^{32} - 1` elements.
  *
+ * .. warning:: The inner nodes keep copies of some of the keys to
+ *    guide the search, and those copies may outlive the element they
+ *    were taken from: the key of an element that is erased or
+ *    replaced can stay there for as long as the container, or any
+ *    other one derived from it, exists.  What `KeyFn` returns is
+ *    stored as it is, so it must be a value that stands on its own:
+ *    not a tuple of references into the element, like the one that
+ *    `std::tie` makes, nor anything else that views memory held
+ *    elsewhere, unless that memory outlives all those containers.
+ *    `Compare` must also keep giving the same answers for the keys,
+ *    which rules out ordering by data kept on the side that changes
+ *    over time.
+ *
  * **Example**
  *   .. literalinclude:: ../example/sorted-table/intro.cpp
  *      :language: c++

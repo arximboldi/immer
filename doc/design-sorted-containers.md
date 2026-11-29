@@ -528,7 +528,14 @@ would transitively invalidate every leaf on any update):
 - **Separators are "loose"**: a separator must only *partition* its
   subtrees (`keys(child[i]) < sep[i] ≤ keys(child[i+1])`); it need not
   equal any live key.  Erasure therefore never has to fix separators,
-  only the leaf and the counts along the path.
+  only the leaf and the counts along the path.  The flip side is that
+  the key of an element that was erased or replaced may live on as a
+  separator for as long as any tree that shares the node: keys have
+  to own what they compare by, and keep their order, which is
+  documented as a requirement of the containers.  Refreshing the
+  separator instead would have to cover replacements as much as
+  erasures; the node that holds it is on the path that is copied
+  anyway.
 
 Layout and memory management reuse the champ/rbts machinery verbatim:
 
