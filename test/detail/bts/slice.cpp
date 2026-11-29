@@ -269,6 +269,17 @@ TEST_CASE("bts slice: from_sorted and from_range")
         check_keys(w, keys);
     }
 
+    // every size, across the points where the last two nodes of a
+    // level share their contents and where the tree grows a level
+    for (auto n = 0; n < 300; ++n) {
+        auto keys   = spread_keys(n, 3);
+        auto values = std::vector<std::pair<int, int>>{};
+        for (auto k : keys)
+            values.push_back({k, k + 1});
+        auto t = pair_small::from_sorted(values.begin(), values.end());
+        check_keys(t, keys);
+    }
+
     // repeated keys are not sorted-unique: the last one wins through
     // the fallback path
     auto dups = std::vector<std::pair<int, int>>{{1, 10}, {1, 11}, {2, 20}};

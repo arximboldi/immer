@@ -19,7 +19,6 @@
 #include <limits>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace immer {
 namespace detail {
@@ -172,6 +171,46 @@ struct btree
         return true;
     }
 
+    // Shape of a level of a packed tree: `total` items in consecutive
+    // chunks that all take `cap` of them, except for the last two,
+    // which share theirs so that neither falls under `min`.
+    struct packing
+    {
+        size_t total;
+        size_t cap;
+        size_t chunks;
+        size_t before_last; // size of the chunk before the last one
+        size_t last;        // size of the last chunk
+
+        packing() = default;
+
+        packing(size_t total_, size_t cap_, size_t min)
+            : total{total_}
+            , cap{cap_}
+            , chunks{(total_ + cap_ - 1u) / cap_}
+            , before_last{cap_}
+            , last{total_ - (chunks - 1u) * cap_}
+        {
+            if (chunks > 1u && last < min) {
+                auto shared = cap + last;
+                before_last = (shared + 1u) / 2u;
+                last        = shared / 2u;
+            }
+        }
+
+        size_t size(size_t chunk) const
+        {
+            return chunk + 2u < chunks   ? cap
+                   : chunk + 1u < chunks ? before_last
+                                         : last;
+        }
+
+        size_t offset(size_t chunk) const
+        {
+            return chunk + 1u < chunks ? chunk * cap : total - last;
+        }
+    };
+
     // builds a packed tree out of values strictly sorted by key
     template <typename Iter, typename Sent>
     static btree from_sorted(Iter first, Sent last)
@@ -180,96 +219,75 @@ struct btree
         if (n == 0u)
             return empty();
         assert(n <= max_size());
-        // all chunks take `cap` elements, except the last two, which
-        // get redistributed so no chunk falls under `min`
-        auto plan = [](size_t total, size_t cap, size_t min) {
-            auto out = std::vector<size_t>{};
-            while (total > cap) {
-                out.push_back(cap);
-                total -= cap;
-            }
-            if (total < min && !out.empty()) {
-                auto combined = out.back() + total;
-                out.back()    = (combined + 1u) / 2u;
-                total         = combined / 2u;
-            }
-            out.push_back(total);
-            return out;
-        };
-        auto cur = std::vector<node_t*>{};
-        auto lvl = count_t{0};
-        {
-            auto sizes = plan(n, branches<BL>, min_branches<BL>);
-            cur.reserve(sizes.size());
+        // the shape of every level, from the leaves up to the level
+        // that is made of the root alone
+        packing levels[max_depth<B> + 1u];
+        auto depth = count_t{0};
+        levels[0]  = packing{n, branches<BL>, min_branches<BL>};
+        while (levels[depth].chunks > 1u) {
+            assert(depth < max_depth<B>);
+            levels[depth + 1u] =
+                packing{levels[depth].chunks, branches<B>, min_branches<B>};
+            ++depth;
+        }
+        return btree{from_sorted_node(first, levels, depth, 0u), n, depth};
+    }
+
+    // Builds the node number `index` of a level of a packed tree, and
+    // all there is below it, reading the values from `it` as it goes.
+    // The nodes are built depth first and attached to their parent as
+    // soon as they exist: only the nodes on the way to the leaf that
+    // is being filled are held by the stack alone, which is where a
+    // garbage collector looks for them.
+    template <typename Iter>
+    static node_t* from_sorted_node(Iter& it,
+                                    const packing* levels,
+                                    count_t level,
+                                    size_t index)
+    {
+        auto n = static_cast<count_t>(levels[level].size(index));
+        if (level == 0u) {
+            auto p     = node_t::make_leaf_n(n);
+            auto dst   = p->values();
+            auto built = count_t{0};
             IMMER_TRY {
-                auto it = first;
-                for (auto sz : sizes) {
-                    auto p     = node_t::make_leaf_n(static_cast<count_t>(sz));
-                    auto dst   = p->values();
-                    auto built = count_t{0};
-                    IMMER_TRY {
-                        for (; built < sz; ++built, ++it)
-                            new (dst + built) T(*it);
-                    }
-                    IMMER_CATCH (...) {
-                        detail::destroy_n(dst, built);
-                        node_t::deallocate_leaf(p);
-                        IMMER_RETHROW;
-                    }
-                    cur.push_back(p);
-                }
+                for (; built < n; ++built, ++it)
+                    new (dst + built) T(*it);
             }
             IMMER_CATCH (...) {
-                for (auto q : cur)
-                    if (q->dec())
-                        node_t::delete_deep(q, 0u);
+                detail::destroy_n(dst, built);
+                node_t::deallocate_leaf(p);
                 IMMER_RETHROW;
             }
+            return p;
         }
-        while (cur.size() > 1u) {
-            auto next     = std::vector<node_t*>{};
-            auto consumed = size_t{0};
-            IMMER_TRY {
-                // planning the level allocates too, and the nodes of
-                // the level below have no other owner yet
-                auto sizes = plan(cur.size(), branches<B>, min_branches<B>);
-                next.reserve(sizes.size());
-                for (auto sz : sizes) {
-                    auto p     = node_t::make_inner_n(static_cast<count_t>(sz));
-                    auto built = count_t{0};
-                    IMMER_TRY {
-                        for (; built + 1u < sz; ++built)
-                            new (p->keys() + built) key_t(
-                                first_key(cur[consumed + built + 1u], lvl));
-                    }
-                    IMMER_CATCH (...) {
-                        detail::destroy_n(p->keys(), built);
-                        node_t::deallocate_inner(p);
-                        IMMER_RETHROW;
-                    }
-                    auto acc = local_size_t{0};
-                    for (auto j = count_t{0}; j < sz; ++j) {
-                        p->children()[j] = cur[consumed + j];
-                        acc += subtree_size(cur[consumed + j], lvl);
-                        p->sizes()[j] = acc;
-                    }
-                    consumed += sz;
-                    next.push_back(p);
+        auto from     = levels[level].offset(index);
+        auto p        = node_t::make_inner_n(n);
+        auto children = count_t{0};
+        auto keys     = count_t{0};
+        auto size     = local_size_t{0};
+        IMMER_TRY {
+            for (; children < n;) {
+                auto child =
+                    from_sorted_node(it, levels, level - 1u, from + children);
+                p->children()[children] = child;
+                size += subtree_size(child, level - 1u);
+                p->sizes()[children] = size;
+                if (++children > 1u) {
+                    new (p->keys() + keys) key_t(first_key(child, level - 1u));
+                    ++keys;
                 }
             }
-            IMMER_CATCH (...) {
-                for (auto q : next)
-                    if (q->dec())
-                        node_t::delete_deep(q, lvl + 1u);
-                for (auto i = consumed; i < cur.size(); ++i)
-                    if (cur[i]->dec())
-                        node_t::delete_deep(cur[i], lvl);
-                IMMER_RETHROW;
-            }
-            cur = std::move(next);
-            ++lvl;
         }
-        return btree{cur[0], n, lvl};
+        IMMER_CATCH (...) {
+            detail::destroy_n(p->keys(), keys);
+            for (auto i = count_t{0}; i < children; ++i)
+                if (p->children()[i]->dec())
+                    node_t::delete_deep(p->children()[i], level - 1u);
+            node_t::deallocate_inner(p);
+            IMMER_RETHROW;
+        }
+        return p;
     }
 
     btree(node_t* r, size_t sz, count_t d) noexcept

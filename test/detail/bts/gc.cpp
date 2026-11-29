@@ -15,7 +15,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstring>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <random>
 #include <utility>
@@ -238,3 +240,87 @@ TEST_CASE("bts gc: mixed tape against an oracle")
     }
     check_matches(t, oracle);
 }
+
+// With its fake stack, the address sanitizer keeps local variables
+// where the collector does not look for them, so nothing that is only
+// held by the stack is guaranteed to survive a collection there.
+#if !IMMER_ASAN_ENABLED
+
+namespace {
+
+// walks an array, running the collector whenever it stops to read at
+// certain positions
+struct collecting_iterator
+{
+    using iterator_category = std::forward_iterator_tag;
+    using value_type        = std::pair<int, int>;
+    using difference_type   = std::ptrdiff_t;
+    using pointer           = const value_type*;
+    using reference         = const value_type&;
+
+    const value_type* p;
+
+    reference operator*() const
+    {
+        if (p->first % 300 == 150)
+            GC_gcollect();
+        return *p;
+    }
+
+    collecting_iterator& operator++()
+    {
+        ++p;
+        return *this;
+    }
+
+    collecting_iterator operator++(int)
+    {
+        auto copy = *this;
+        ++p;
+        return copy;
+    }
+
+    bool operator==(const collecting_iterator& other) const
+    {
+        return p == other.p;
+    }
+    bool operator!=(const collecting_iterator& other) const
+    {
+        return p != other.p;
+    }
+};
+
+} // namespace
+
+TEST_CASE("bts gc: building from a range survives collections")
+{
+    auto values = std::vector<std::pair<int, int>>{};
+    for (auto i = 0; i < 2000; ++i)
+        values.push_back({i, i * 2});
+    auto first = collecting_iterator{values.data()};
+    auto last  = collecting_iterator{values.data() + values.size()};
+
+    // the collector runs while only part of the tree is built
+    auto sorted = pair_gc::from_sorted(first, last);
+    auto ranged = pair_gc::from_range(first, last);
+
+    // whatever the collector took for garbage gets reused here
+    for (auto round = 0; round < 2000; ++round)
+        for (auto size = 16u; size <= 256u; size += 16u)
+            std::memset(GC_malloc(size), 0xff, size);
+
+    for (auto* t : {&sorted, &ranged}) {
+        REQUIRE(t->check_tree());
+        REQUIRE(t->size == values.size());
+        auto it = values.begin();
+        t->for_each_chunk([&](auto fst, auto lst) {
+            for (; fst != lst; ++fst, ++it) {
+                REQUIRE(it != values.end());
+                REQUIRE(*fst == *it);
+            }
+        });
+        REQUIRE(it == values.end());
+    }
+}
+
+#endif // !IMMER_ASAN_ENABLED
