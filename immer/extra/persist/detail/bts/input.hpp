@@ -195,7 +195,7 @@ private:
         auto built = std::size_t{};
         IMMER_TRY {
             for (; built < n; ++built) {
-                new (dst + built) T{transform_(node_info->data[built])};
+                new (dst + built) T(transform_(node_info->data[built]));
             }
         }
         IMMER_CATCH (...) {
@@ -254,8 +254,8 @@ private:
         auto built = std::size_t{};
         IMMER_TRY {
             for (; built + 1u < n; ++built) {
-                new (keys + built) key_t{key_fn_t{}(
-                    first_value(children[built + 1u].get(), level - 1u))};
+                new (keys + built) key_t(key_fn_t{}(
+                    first_value(children[built + 1u].get(), level - 1u)));
             }
         }
         IMMER_CATCH (...) {

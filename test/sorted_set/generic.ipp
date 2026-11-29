@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <initializer_list>
 #include <random>
 #include <set>
 #include <string>
@@ -68,6 +69,12 @@ TEST_CASE("sorted_set: constructors")
     auto u      = SORTED_SET_T<int>{values.begin(), values.end()};
     CHECK(u.size() == 3u);
     CHECK(u.count(9) == 1u);
+
+    // values are converted as in any other container, sorted or not
+    for (auto longs : {std::vector<long>{2, 4, 9}, std::vector<long>{4, 2, 9}}) {
+        auto w = SORTED_SET_T<int>(longs.begin(), longs.end());
+        CHECK(w == u);
+    }
 }
 
 TEST_CASE("sorted_set: insert, erase and find")
@@ -390,6 +397,85 @@ TEST_CASE("sorted_set: values that can not be assigned")
     CHECK(v2.count(52) == 0u);
     CHECK(v.count(52) == 1u);
     CHECK(v2.count(499) == 1u);
+}
+
+namespace {
+
+// like some dynamic value types, it can be made out of a list of
+// itself, which brace initialization prefers over making a copy
+struct listable
+{
+    int value;
+
+    listable(int v = 0)
+        : value{v}
+    {
+    }
+
+    listable(std::initializer_list<listable> values)
+        : value{-static_cast<int>(values.size())}
+    {
+    }
+
+    bool operator<(const listable& other) const { return value < other.value; }
+    bool operator==(const listable& other) const
+    {
+        return value == other.value;
+    }
+};
+
+} // namespace
+
+TEST_CASE("sorted_set: values that can be made out of a list of themselves")
+{
+    using set_t = SORTED_SET_T<listable>;
+    auto values = std::vector<listable>{};
+    for (auto i = 0; i < 300; ++i)
+        values.push_back(i);
+    auto shuffled = values;
+    std::shuffle(
+        shuffled.begin(), shuffled.end(), std::default_random_engine{42});
+
+    auto check = [&](const set_t& s) {
+        REQUIRE(s.impl().check_tree());
+        REQUIRE(s.size() == 300u);
+        for (auto i = 0; i < 300; ++i)
+            REQUIRE(s.count(i) == 1u);
+        REQUIRE(std::equal(s.begin(), s.end(), values.begin(), values.end()));
+    };
+
+    check(set_t(values.begin(), values.end()));
+    check(set_t(shuffled.begin(), shuffled.end()));
+
+    auto v = set_t{};
+    for (auto& x : shuffled)
+        v = v.insert(x);
+    check(v);
+
+    auto u = set_t{};
+    for (auto& x : shuffled)
+        u = std::move(u).insert(x);
+    check(u);
+
+    auto t = set_t{}.transient();
+    for (auto& x : shuffled)
+        t.insert(x);
+    check(t.persistent());
+
+    for (auto i = 0; i < 300; i += 2) {
+        v = v.erase(i);
+        u = std::move(u).erase(i);
+        t.erase(i);
+    }
+    for (auto i = 0; i < 300; i += 2) {
+        v = v.insert(i);
+        u = std::move(u).insert(i);
+        t.insert(i);
+    }
+    check(v);
+    check(u);
+    check(t.persistent());
+    check(v.take(100).merge(v.drop(100)));
 }
 
 TEST_CASE("sorted_set: bigger set")

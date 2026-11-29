@@ -88,7 +88,7 @@ struct btree
     // only when the key function returns a reference to it
     constexpr static auto inplace_split =
         inplace_values && inplace_keys &&
-        noexcept(key_t{KeyFn{}(std::declval<const T&>())});
+        noexcept(key_t(KeyFn{}(std::declval<const T&>())));
 
     // in-node searches scan linearly when comparisons are cheap
     // enough that avoiding branch mispredictions wins over doing
@@ -209,7 +209,7 @@ struct btree
                     auto built = count_t{0};
                     IMMER_TRY {
                         for (; built < sz; ++built, ++it)
-                            new (dst + built) T{*it};
+                            new (dst + built) T(*it);
                     }
                     IMMER_CATCH (...) {
                         detail::destroy_n(dst, built);
@@ -239,8 +239,8 @@ struct btree
                     auto built = count_t{0};
                     IMMER_TRY {
                         for (; built + 1u < sz; ++built)
-                            new (p->keys() + built) key_t{
-                                first_key(cur[consumed + built + 1u], lvl)};
+                            new (p->keys() + built) key_t(
+                                first_key(cur[consumed + built + 1u], lvl));
                     }
                     IMMER_CATCH (...) {
                         detail::destroy_n(p->keys(), built);
@@ -584,7 +584,7 @@ struct btree
                     m = 1u;
                 // the separator copy is staged before any mutation,
                 // preserving the strong exception guarantee
-                auto sep = key_t{KeyFn{}(child->values()[m])};
+                auto sep = key_t(KeyFn{}(child->values()[m]));
                 node_t::donate_left_mut(sib, child, m);
                 p->keys()[idx - 1u] = std::move(sep);
                 p->sizes()[idx - 1u] += m;
@@ -597,7 +597,7 @@ struct btree
                 auto m = (branches<BL> - sib->count()) / 2u;
                 if (m == 0u)
                     m = 1u;
-                auto sep = key_t{KeyFn{}(child->values()[child->count() - m])};
+                auto sep = key_t(KeyFn{}(child->values()[child->count() - m]));
                 node_t::donate_right_mut(child, sib, m);
                 p->keys()[idx] = std::move(sep);
                 p->sizes()[idx] -= m;
@@ -768,7 +768,7 @@ struct btree
                 // `inplace_split` checks to be nothrow
                 node_t::insert_child_mut(p,
                                          idx,
-                                         key_t{first_key(r.split, level - 1u)},
+                                         key_t(first_key(r.split, level - 1u)),
                                          r.split,
                                          subtree_size(r.node, level - 1u),
                                          subtree_size(r.split, level - 1u),
@@ -785,7 +785,7 @@ struct btree
                         // swap in the copied halves in place; the
                         // separator copy is staged before any
                         // mutation, the rest is nothrow
-                        auto staged        = key_t{sep};
+                        auto staged        = key_t(sep);
                         p->children()[idx] = r.node;
                         if (child->dec())
                             node_t::delete_deep(child, level - 1u);
@@ -1711,7 +1711,7 @@ struct btree
             return r;
         }
         auto& larger = a.size >= b.size ? a : b;
-        auto k       = key_t{larger.key_at(larger.size / 2u)};
+        auto k       = key_t(larger.key_at(larger.size / 2u));
         auto as      = a.split(k);
         auto bs      = b.split(k);
         auto l       = do_union<UseIdentity>(as.first, bs.first, resolve);
@@ -1744,7 +1744,7 @@ struct btree
             return r;
         }
         auto& larger = a.size >= b.size ? a : b;
-        auto k       = key_t{larger.key_at(larger.size / 2u)};
+        auto k       = key_t(larger.key_at(larger.size / 2u));
         auto as      = a.split(k);
         auto bs      = b.split(k);
         auto l       = do_intersect(as.first, bs.first);
@@ -1782,7 +1782,7 @@ struct btree
             return r;
         }
         auto& larger = a.size >= b.size ? a : b;
-        auto k       = key_t{larger.key_at(larger.size / 2u)};
+        auto k       = key_t(larger.key_at(larger.size / 2u));
         auto as      = a.split(k);
         auto bs      = b.split(k);
         auto l       = do_difference(as.first, bs.first);

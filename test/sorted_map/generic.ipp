@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <random>
 #include <stdexcept>
@@ -555,6 +556,92 @@ TEST_CASE("sorted_map: values that can not be assigned")
     CHECK(v2.at(53).value == 107);
     CHECK(v2.at(54).value == 55);
     CHECK(v2.at(499).value == 499);
+}
+
+namespace {
+
+// like some dynamic value types, it can be made out of a list of
+// itself, which brace initialization prefers over making a copy
+struct listable
+{
+    int value;
+
+    listable(int v = 0)
+        : value{v}
+    {
+    }
+
+    listable(std::initializer_list<listable> values)
+        : value{-static_cast<int>(values.size())}
+    {
+    }
+
+    bool operator<(const listable& other) const { return value < other.value; }
+    bool operator==(const listable& other) const
+    {
+        return value == other.value;
+    }
+};
+
+} // namespace
+
+TEST_CASE("sorted_map: keys and values that can be made out of a list of "
+          "themselves")
+{
+    using map_t = SORTED_MAP_T<listable, listable>;
+    auto values = std::vector<std::pair<listable, listable>>{};
+    for (auto i = 0; i < 300; ++i)
+        values.push_back({i, i * 2});
+    auto shuffled = values;
+    std::shuffle(
+        shuffled.begin(), shuffled.end(), std::default_random_engine{42});
+
+    auto check = [&](const map_t& m) {
+        REQUIRE(m.impl().check_tree());
+        REQUIRE(m.size() == 300u);
+        for (auto i = 0; i < 300; ++i) {
+            REQUIRE(m.find(i) != nullptr);
+            REQUIRE(m.at(i).value == i * 2);
+        }
+        REQUIRE(std::equal(m.begin(), m.end(), values.begin(), values.end()));
+    };
+
+    check(map_t(values.begin(), values.end()));
+    check(map_t(shuffled.begin(), shuffled.end()));
+
+    auto v = map_t{};
+    for (auto& x : shuffled)
+        v = v.set(x.first, x.second);
+    check(v);
+
+    auto u = map_t{};
+    for (auto& x : shuffled)
+        u = std::move(u).insert(x);
+    check(u);
+
+    auto t = map_t{}.transient();
+    for (auto& x : shuffled)
+        t.set(x.first, x.second);
+    check(t.persistent());
+
+    for (auto i = 0; i < 300; i += 2) {
+        v = v.erase(i);
+        u = std::move(u).erase(i);
+        t.erase(i);
+    }
+    for (auto i = 0; i < 300; i += 2) {
+        v = v.set(i, i);
+        u = std::move(u).set(i, i);
+        t.set(i, i);
+        v = v.update(i, [](auto x) { return listable(x.value * 2); });
+        u = std::move(u).update(i,
+                                [](auto x) { return listable(x.value * 2); });
+        t.update_if_exists(i, [](auto x) { return listable(x.value * 2); });
+    }
+    check(v);
+    check(u);
+    check(t.persistent());
+    check(v.take(100).merge(v.drop(100)));
 }
 
 TEST_CASE("sorted_map: bigger map")

@@ -256,7 +256,7 @@ struct node
         auto dstp = dst->values();
         IMMER_TRY {
             dstp = detail::uninitialized_copy(srcp, srcp + idx, dstp);
-            new (dstp) T{std::move(v)};
+            new (dstp) T(std::move(v));
             ++dstp;
             detail::uninitialized_copy(srcp + idx + 1u, srcp + n, dstp);
         }
@@ -279,7 +279,7 @@ struct node
         auto dstp = dst->values();
         IMMER_TRY {
             dstp = detail::uninitialized_copy(srcp, srcp + idx, dstp);
-            new (dstp) T{std::move(v)};
+            new (dstp) T(std::move(v));
             ++dstp;
             detail::uninitialized_copy(srcp + idx, srcp + n, dstp);
         }
@@ -311,7 +311,7 @@ struct node
             auto dstp = left->values();
             IMMER_TRY {
                 dstp = detail::uninitialized_copy(srcp, srcp + idx, dstp);
-                new (dstp) T{std::move(v)};
+                new (dstp) T(std::move(v));
                 ++dstp;
                 detail::uninitialized_copy(srcp + idx, srcp + (lc - 1u), dstp);
             }
@@ -335,7 +335,7 @@ struct node
                 IMMER_TRY {
                     dstp =
                         detail::uninitialized_copy(srcp + lc, srcp + idx, dstp);
-                    new (dstp) T{std::move(v)};
+                    new (dstp) T(std::move(v));
                     ++dstp;
                     detail::uninitialized_copy(srcp + idx, srcp + n, dstp);
                 }
@@ -419,7 +419,7 @@ struct node
         auto dstk = dst->keys();
         IMMER_TRY {
             dstk = detail::uninitialized_copy(srck, srck + idx, dstk);
-            new (dstk) key_t{sep};
+            new (dstk) key_t(sep);
             ++dstk;
             detail::uninitialized_copy(srck + idx, srck + (n - 1u), dstk);
         }
@@ -532,7 +532,7 @@ struct node
         auto built = count_t{0};
         IMMER_TRY {
             for (auto j = first_key; j < last_key; ++j, ++built)
-                new (dstk + built) key_t{*kp[j]};
+                new (dstk + built) key_t(*kp[j]);
         }
         IMMER_CATCH (...) {
             detail::destroy_n(dstk, built);
@@ -550,7 +550,7 @@ struct node
     {
         auto dst = make_inner_n(2u);
         IMMER_TRY {
-            new (dst->keys()) key_t{sep};
+            new (dst->keys()) key_t(sep);
         }
         IMMER_CATCH (...) {
             deallocate_inner(dst);
@@ -673,7 +673,7 @@ struct node
         IMMER_TRY {
             dstk = detail::uninitialized_copy(
                 l->keys(), l->keys() + (cl - 1u), dstk);
-            new (dstk) key_t{boundary};
+            new (dstk) key_t(boundary);
             ++dstk;
             detail::uninitialized_copy(r->keys(), r->keys() + (cr - 1u), dstk);
         }
@@ -797,7 +797,7 @@ struct node
         auto dstk = dst->keys();
         IMMER_TRY {
             dstk = detail::uninitialized_copy(srck, srck + left_idx, dstk);
-            new (dstk) key_t{sep};
+            new (dstk) key_t(sep);
             ++dstk;
             detail::uninitialized_copy(
                 srck + left_idx + 1u, srck + (n - 1u), dstk);
@@ -876,11 +876,11 @@ struct node
         assert(idx <= n);
         auto values = p->values();
         if (idx < n) {
-            new (values + n) T{std::move(values[n - 1u])};
+            new (values + n) T(std::move(values[n - 1u]));
             std::move_backward(values + idx, values + (n - 1u), values + n);
             values[idx] = std::move(v);
         } else {
-            new (values + n) T{std::move(v)};
+            new (values + n) T(std::move(v));
         }
         ++p->impl.d.count;
     }
@@ -912,7 +912,7 @@ struct node
         auto dst_v = dst->values();
         auto src_v = src->values();
         for (auto i = count_t{0}; i < m; ++i)
-            new (dst_v + dn + i) T{std::move(src_v[i])};
+            new (dst_v + dn + i) T(std::move(src_v[i]));
         std::move(src_v + m, src_v + sn, src_v);
         detail::destroy(src_v + (sn - m), src_v + sn);
         dst->impl.d.count = dn + m;
@@ -934,14 +934,14 @@ struct node
         auto src_v = src->values();
         auto i     = dn;
         for (; i > 0u && i + m > dn; --i)
-            new (dst_v + (i - 1u + m)) T{std::move(dst_v[i - 1u])};
+            new (dst_v + (i - 1u + m)) T(std::move(dst_v[i - 1u]));
         for (; i > 0u; --i)
             dst_v[i - 1u + m] = std::move(dst_v[i - 1u]);
         for (auto j = count_t{0}; j < m; ++j) {
             if (j < dn)
                 dst_v[j] = std::move(src_v[sn - m + j]);
             else
-                new (dst_v + j) T{std::move(src_v[sn - m + j])};
+                new (dst_v + j) T(std::move(src_v[sn - m + j]));
         }
         detail::destroy(src_v + (sn - m), src_v + sn);
         dst->impl.d.count = dn + m;
@@ -967,16 +967,16 @@ struct node
         auto rs = right->values();
         if (idx < lc) {
             for (auto i = count_t{0}; i < rc; ++i)
-                new (rs + i) T{std::move(vs[lc - 1u + i])};
+                new (rs + i) T(std::move(vs[lc - 1u + i]));
             std::move_backward(vs + idx, vs + (lc - 1u), vs + lc);
             vs[idx] = std::move(v);
         } else {
             auto dst = rs;
             for (auto i = count_t{lc}; i < idx; ++i)
-                new (dst++) T{std::move(vs[i])};
-            new (dst++) T{std::move(v)};
+                new (dst++) T(std::move(vs[i]));
+            new (dst++) T(std::move(v));
             for (auto i = idx; i < n; ++i)
-                new (dst++) T{std::move(vs[i])};
+                new (dst++) T(std::move(vs[i]));
         }
         detail::destroy(vs + lc, vs + n);
         p->impl.d.count     = lc;
@@ -1007,11 +1007,11 @@ struct node
         std::copy_backward(cs + idx + 1u, cs + n, cs + n + 1u);
         std::copy_backward(ss + idx + 1u, ss + n, ss + n + 1u);
         if (idx + 1u < n) {
-            new (ks + (n - 1u)) K{std::move(ks[n - 2u])};
+            new (ks + (n - 1u)) K(std::move(ks[n - 2u]));
             std::move_backward(ks + idx, ks + (n - 2u), ks + (n - 1u));
             ks[idx] = std::move(sep);
         } else {
-            new (ks + idx) K{std::move(sep)};
+            new (ks + idx) K(std::move(sep));
         }
         cs[idx + 1u] = right;
         auto prefix  = idx > 0u ? ss[idx - 1u] : local_size_t{0};
