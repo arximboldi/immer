@@ -612,9 +612,13 @@ public:
     /*!
      * Returns a map containing all the entries of both maps.  For
      * keys present in both, the entries of `other` win.  Structure is
-     * shared between the inputs and the result as much as possible,
-     * making this operation very fast when the maps are derived from
-     * one another or cover disjoint ranges of keys.  It may allocate
+     * shared with the inputs where their ranges of keys do not
+     * interleave, which makes this operation very fast when the maps
+     * cover disjoint ranges or one of them is small, and it is
+     * immediate for two copies of the same map.  Maps that are
+     * otherwise derived from one another get no special treatment:
+     * merging two big maps that only differ in a few entries visits
+     * them all and shares none of their structure.  It may allocate
      * memory and, for maps of sizes @f$ p \le q @f$, its complexity
      * is @f$ O(p \log(q/p)) @f$.
      */

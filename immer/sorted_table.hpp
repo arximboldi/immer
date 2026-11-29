@@ -583,11 +583,15 @@ public:
     /*!
      * Returns a table containing the elements of both tables.  For
      * keys present in both, the elements of `other` win.  Structure
-     * is shared between the inputs and the result as much as
-     * possible, making this operation very fast when the tables are
-     * derived from one another or cover disjoint ranges of keys.  It
-     * may allocate memory and, for tables of sizes @f$ p \le q @f$,
-     * its complexity is @f$ O(p \log(q/p)) @f$.
+     * is shared with the inputs where their ranges of keys do not
+     * interleave, which makes this operation very fast when the
+     * tables cover disjoint ranges or one of them is small, and it is
+     * immediate for two copies of the same table.  Tables that are
+     * otherwise derived from one another get no special treatment:
+     * merging two big tables that only differ in a few elements
+     * visits them all and shares none of their structure.  It may
+     * allocate memory and, for tables of sizes @f$ p \le q @f$, its
+     * complexity is @f$ O(p \log(q/p)) @f$.
      */
     IMMER_NODISCARD sorted_table merge(const sorted_table& other) const
     {

@@ -275,7 +275,7 @@ matter only in constants.
 | `nth` / `rank` | O(log n) | via subtree-size augmentation |
 | `take` / `drop` / `split` | O(log n) | result shares all untouched subtrees |
 | concat of disjoint ranges (internal `join`) | O(log n) | classic (a,b)-tree concatenation |
-| union / intersection / difference (phase 3) | O(p·log(q/p + 1)), p = min size | optimal; skips shared subtrees by identity |
+| union / intersection / difference (phase 3) | O(p·log(q/p + 1)), p = min size | optimal; identical trees and disjoint ranges short-circuit, see §4.3 |
 | `==` | O(n) worst, O(1) identical, skips shared nodes | |
 | `diff(a, b)` | effectively O(|diff|) between related versions | ordered callbacks |
 | construction from sorted range | O(n) | packed nodes, 100% fill |
@@ -618,6 +618,16 @@ framework [9,13]:
   bound O(p·log(q/p+1)), the information-theoretic optimum.  These
   are sequential in phase 3; the same decomposition is
   embarrassingly parallel if the library ever wants it [13,14].
+
+  As implemented, only whole trees that are identical short-circuit:
+  the first split hands both sides fresh roots, so the identity of
+  what lies below is never looked at again.  Merging two big
+  versions derived from a common ancestor is thus Θ(n) and shares
+  nothing with either, unlike `diff`, which does skip the subtrees
+  they have in common.  Getting the same out of the algebra takes a
+  walk over both trees of that kind, and falling back to the
+  split-and-join when they turn out to be unrelated, where the walk
+  alone would be slower.
 
 Naming of the set-algebra entry points (member `merge` vs free
 `immer::set_union` — `union` being a keyword — vs operators `|`, `&`,
