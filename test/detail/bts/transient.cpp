@@ -97,6 +97,78 @@ struct combine_throwing_assign
     }
 };
 
+// a key that is cheap to move but whose copies may throw
+struct counted_key
+{
+    // negative means never throw
+    static int& copies_until_throw()
+    {
+        static int v = -1;
+        return v;
+    }
+
+    int value;
+
+    explicit counted_key(int v) noexcept
+        : value{v}
+    {
+    }
+
+    counted_key(const counted_key& other)
+        : value{other.value}
+    {
+#ifndef IMMER_NO_EXCEPTIONS
+        if (copies_until_throw() == 0)
+            throw std::runtime_error{"dada!"};
+#endif
+        if (copies_until_throw() > 0)
+            --copies_until_throw();
+    }
+
+    counted_key(counted_key&&) noexcept            = default;
+    counted_key& operator=(counted_key&&) noexcept = default;
+
+    bool operator<(const counted_key& other) const
+    {
+        return value < other.value;
+    }
+};
+
+// derives the key by value: deriving it never throws, even though
+// copying the result may
+struct derived_key_fn
+{
+    counted_key operator()(const std::pair<int, int>& x) const noexcept
+    {
+        return counted_key{x.first};
+    }
+};
+
+using derived_key_tree = btree<std::pair<int, int>,
+                               derived_key_fn,
+                               std::less<counted_key>,
+                               immer::default_memory_policy,
+                               2u,
+                               2u>;
+
+// stores the key, which is handed out by reference: deriving it
+// never throws, but taking a copy of it may
+struct stored_key_fn
+{
+    const counted_key&
+    operator()(const std::pair<counted_key, int>& x) const noexcept
+    {
+        return x.first;
+    }
+};
+
+using stored_key_tree = btree<std::pair<counted_key, int>,
+                              stored_key_fn,
+                              std::less<counted_key>,
+                              immer::default_memory_policy,
+                              2u,
+                              2u>;
+
 // copyable, but not assignable
 struct fixed
 {
@@ -517,6 +589,36 @@ TEST_CASE("bts transient: leaves split in place when the parent has room")
     CHECK(tracked::instances() == 0);
 }
 
+TEST_CASE("bts transient: in-place splits never copy a derived key")
+{
+    static_assert(derived_key_tree::inplace_split,
+                  "deriving the key by value does not need nothrow copies");
+    auto e = derived_key_tree::owner_t{};
+    auto t = derived_key_tree::empty();
+    // packs two full leaves under the root, as above
+    for (auto k : {0, 2, 4, 6, 8, 10, 12, 14})
+        t.add_mut(e, {k, k});
+    REQUIRE(t.check_tree());
+    REQUIRE(t.depth == 1u);
+    REQUIRE(count_leaves(t) == 2u);
+
+    // the separator of the new sibling is moved into the parent: a
+    // copy of it past the point where the leaf was split could tear
+    // the tree apart
+    auto root_before                  = t.root;
+    auto child_before                 = t.root->children()[1u];
+    counted_key::copies_until_throw() = 0;
+    t.add_mut(e, {16, 16});
+    counted_key::copies_until_throw() = -1;
+    REQUIRE(t.check_tree());
+    CHECK(t.root == root_before);
+    CHECK(t.root->children()[1u] == child_before);
+    CHECK(count_leaves(t) == 3u);
+    CHECK(t.size == 9u);
+    for (auto k : {0, 2, 4, 6, 8, 10, 12, 14, 16})
+        CHECK(find_ptr(t, counted_key{k}) != nullptr);
+}
+
 namespace {
 
 template <typename Tree, typename Value, typename Key>
@@ -595,6 +697,66 @@ TEST_CASE("bts transient: values that can not be assigned")
 }
 
 #ifndef IMMER_NO_EXCEPTIONS
+
+namespace {
+
+// tries every point at which copying a key can fail while inserting
+// into an uniquely owned tree, which takes all the in-place paths
+template <typename Tree, typename Value>
+void check_owned_key_exception_safety(Value make_value(int))
+{
+    for (auto base_n = 1; base_n < 90; ++base_n) {
+        for (auto key : {-1, base_n | 1, 2 * base_n + 1, 2 * (base_n / 2)}) {
+            // a fresh tree every time, so that it is fully owned and
+            // each insertion finds the leaves as full as they get
+            auto e    = typename Tree::owner_t{};
+            auto base = Tree::empty();
+            for (auto i = 0; i < base_n; ++i)
+                base.add_mut(e, make_value(2 * i));
+            REQUIRE(base.check_tree());
+            auto existing = find_ptr(base, counted_key{key}) != nullptr;
+            auto size     = base.size;
+            for (auto countdown = 0;; ++countdown) {
+                REQUIRE(countdown < 10000);
+                counted_key::copies_until_throw() = countdown;
+                auto done                         = false;
+                try {
+                    base.add_mut(e, make_value(key));
+                    counted_key::copies_until_throw() = -1;
+                    REQUIRE(base.check_tree());
+                    REQUIRE(base.size == size + (existing ? 0u : 1u));
+                    done = true;
+                } catch (const std::runtime_error&) {
+                    counted_key::copies_until_throw() = -1;
+                    REQUIRE(base.check_tree());
+                    REQUIRE(base.size == size);
+                    REQUIRE((find_ptr(base, counted_key{key}) != nullptr) ==
+                            existing);
+                }
+                if (done)
+                    break;
+            }
+            for (auto i = 0; i < base_n; ++i)
+                REQUIRE(find_ptr(base, counted_key{2 * i}) != nullptr);
+            REQUIRE(find_ptr(base, counted_key{key}) != nullptr);
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("bts transient: exception safety with throwing key copies")
+{
+    static_assert(stored_key_tree::inplace_donate,
+                  "donations stage their separator, so keys may throw");
+    static_assert(!stored_key_tree::inplace_split,
+                  "a stored key must be copied to become a separator");
+    check_owned_key_exception_safety<derived_key_tree, std::pair<int, int>>(
+        [](int k) { return std::pair<int, int>{k, k}; });
+    check_owned_key_exception_safety<stored_key_tree,
+                                     std::pair<counted_key, int>>(
+        [](int k) { return std::pair<counted_key, int>{counted_key{k}, k}; });
+}
 
 TEST_CASE("bts transient: exception safety with shared structure")
 {

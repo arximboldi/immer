@@ -82,8 +82,10 @@ struct btree
     // mutating anything, so keys may still throw on copy
     constexpr static auto inplace_donate = inplace_values && inplace_keys;
 
-    // splitting a node in place requires deriving and copying the
-    // separator inside a nothrow window
+    // splitting a node in place requires producing the separator
+    // inside a nothrow window: the parent derives it once the node is
+    // already split, with this very expression, which copies the key
+    // only when the key function returns a reference to it
     constexpr static auto inplace_split =
         inplace_values && inplace_keys &&
         noexcept(key_t{KeyFn{}(std::declval<const T&>())});
@@ -759,9 +761,12 @@ struct btree
             // was promised nothrow before descending
             assert(p->count() < branches<B>);
             detail::static_if<inplace_split>([&](auto) {
+                // the child is already split, so the separator has
+                // to be produced by the very expression that
+                // `inplace_split` checks to be nothrow
                 node_t::insert_child_mut(p,
                                          idx,
-                                         first_key(r.split, level - 1u),
+                                         key_t{first_key(r.split, level - 1u)},
                                          r.split,
                                          subtree_size(r.node, level - 1u),
                                          subtree_size(r.split, level - 1u),
@@ -775,14 +780,17 @@ struct btree
             if (p->count() < branches<B>) {
                 auto done = detail::static_if<inplace_split, bool>(
                     [&](auto) {
-                        // nothrow: swap in the copied halves in place
+                        // swap in the copied halves in place; the
+                        // separator copy is staged before any
+                        // mutation, the rest is nothrow
+                        auto staged        = key_t{sep};
                         p->children()[idx] = r.node;
                         if (child->dec())
                             node_t::delete_deep(child, level - 1u);
                         node_t::insert_child_mut(
                             p,
                             idx,
-                            sep,
+                            std::move(staged),
                             r.split,
                             size_l,
                             subtree_size(r.split, level - 1u),

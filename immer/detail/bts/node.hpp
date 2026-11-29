@@ -987,10 +987,11 @@ struct node
     // `idx` of a mutable inner node with spare capacity, adjusting
     // the size augmentation; children[idx] must already hold the
     // left half totalling `size_l` values; requires nothrow moves of
-    // `K` and a nothrow copy of `sep`
+    // `K`, and never copies one: whatever it takes to produce `sep`
+    // is up to the caller
     static void insert_child_mut(node_t* p,
                                  count_t idx,
-                                 const K& sep,
+                                 K&& sep,
                                  node_t* right,
                                  local_size_t size_l,
                                  local_size_t size_r,
@@ -1008,9 +1009,9 @@ struct node
         if (idx + 1u < n) {
             new (ks + (n - 1u)) K{std::move(ks[n - 2u])};
             std::move_backward(ks + idx, ks + (n - 2u), ks + (n - 1u));
-            ks[idx] = K{sep};
+            ks[idx] = std::move(sep);
         } else {
-            new (ks + idx) K{sep};
+            new (ks + idx) K{std::move(sep)};
         }
         cs[idx + 1u] = right;
         auto prefix  = idx > 0u ? ss[idx - 1u] : local_size_t{0};
