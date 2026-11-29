@@ -274,6 +274,12 @@ TEST_CASE("sorted_table: transient round trip")
     CHECK(tr[1].value == -1);
     CHECK(tr.lower_bound(150)->id == 150);
 
+    // the chunked algorithms work over transients too
+    auto ids = 0;
+    immer::for_each(tr, [&](const item& x) { ids += x.id; });
+    CHECK(ids == 199 * 200 / 2);
+    REQUIRE(tr.impl().check_tree());
+
     auto p = std::move(tr).persistent();
     REQUIRE(p.impl().check_tree());
     CHECK(p.size() == 199);

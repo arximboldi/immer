@@ -306,6 +306,10 @@ private:
     }
 
     impl_t impl_ = impl_t::empty();
+
+public:
+    // Semi-private
+    const impl_t& impl() const { return impl_; }
 };
 
 } // namespace immer
