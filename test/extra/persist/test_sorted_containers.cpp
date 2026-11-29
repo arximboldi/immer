@@ -12,6 +12,9 @@
 #include <immer/extra/persist/detail/bts/output.hpp>
 #include <immer/extra/persist/detail/bts/traits.hpp>
 
+#include <immer/extra/cereal/immer_sorted_map.hpp>
+#include <immer/extra/cereal/immer_sorted_set.hpp>
+
 #include <immer/sorted_map.hpp>
 #include <immer/sorted_map_transient.hpp>
 #include <immer/sorted_set.hpp>
@@ -449,5 +452,48 @@ TEST_CASE("Sorted containers work with the automatic pools")
     REQUIRE(loaded.marks == value.marks);
     REQUIRE(loaded.log == value.log);
     REQUIRE(loaded.meta == value.meta);
+    REQUIRE(loaded == value);
+}
+
+namespace {
+
+// sorted containers as the values of other containers
+struct nesting_doc
+{
+    BOOST_HANA_DEFINE_STRUCT(
+        nesting_doc,
+        (immer::vector<immer::sorted_map<int, std::string>>, history),
+        (immer::map<int, immer::sorted_set<int>>, marks));
+
+    friend bool operator==(const nesting_doc& a, const nesting_doc& b)
+    {
+        return a.history == b.history && a.marks == b.marks;
+    }
+
+    template <class Archive>
+    void serialize(Archive& ar)
+    {
+        ar(CEREAL_NVP(history), CEREAL_NVP(marks));
+    }
+};
+
+} // namespace
+
+TEST_CASE("Sorted containers can be nested in other containers")
+{
+    auto value = nesting_doc{};
+    auto keyed = immer::sorted_map<int, std::string>{};
+    auto marks = immer::sorted_set<int>{};
+    for (auto i = 0; i < 50; ++i) {
+        keyed         = keyed.set(i, fmt::format("_{}_", i));
+        marks         = marks.insert(i * 3);
+        value.history = value.history.push_back(keyed);
+        value.marks   = value.marks.set(i, marks);
+    }
+
+    const auto pool_types =
+        immer::persist::detail::get_named_pools_for_hana_type<nesting_doc>();
+    const auto str    = to_json_with_auto_pool(value, pool_types);
+    const auto loaded = from_json_with_auto_pool<nesting_doc>(str, pool_types);
     REQUIRE(loaded == value);
 }

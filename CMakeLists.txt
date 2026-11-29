@@ -178,6 +178,9 @@ target_sources(immer PUBLIC FILE_SET HEADERS
     immer/extra/cereal/immer_box.hpp
     immer/extra/cereal/immer_map.hpp
     immer/extra/cereal/immer_set.hpp
+    immer/extra/cereal/immer_sorted_map.hpp
+    immer/extra/cereal/immer_sorted_set.hpp
+    immer/extra/cereal/immer_sorted_table.hpp
     immer/extra/cereal/immer_table.hpp
     immer/extra/cereal/immer_vector.hpp
     immer/extra/io.hpp
