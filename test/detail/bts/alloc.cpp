@@ -24,8 +24,6 @@
 #include <utility>
 #include <vector>
 
-#ifndef IMMER_NO_EXCEPTIONS
-
 namespace {
 
 // negative means never fail
@@ -38,25 +36,38 @@ long live_allocs = 0;
 
 // This program replaces the global allocation functions, to make any
 // allocation fail on demand and to notice the ones that are never
-// given back.  That covers the nodes as much as the bookkeeping that
-// the tree algorithms do on the side.
+// given back.  That covers the nodes as much as anything else that
+// the tree algorithms may allocate on the side.
+//
+// A compiler may leave out an allocation together with the matching
+// deallocation.  The functions are kept from being inlined so that it
+// can not do so after merging only one of the two into its caller,
+// which would leave the count unbalanced.
 
-void* operator new(std::size_t size)
+#if defined(_MSC_VER)
+#define IMMER_TEST_NOINLINE __declspec(noinline)
+#else
+#define IMMER_TEST_NOINLINE __attribute__((noinline))
+#endif
+
+IMMER_TEST_NOINLINE void* operator new(std::size_t size)
 {
+#ifndef IMMER_NO_EXCEPTIONS
     if (allocs_until_fail == 0)
         throw std::bad_alloc{};
+#endif
     if (allocs_until_fail > 0)
         --allocs_until_fail;
     auto p = std::malloc(size ? size : 1u);
     if (!p)
-        throw std::bad_alloc{};
+        std::abort();
     ++live_allocs;
     return p;
 }
 
 void* operator new[](std::size_t size) { return operator new(size); }
 
-void operator delete(void* p) noexcept
+IMMER_TEST_NOINLINE void operator delete(void* p) noexcept
 {
     if (p) {
         --live_allocs;
@@ -90,6 +101,26 @@ std::vector<value_t> make_values(int count, int stride, int first = 0)
     return values;
 }
 
+// what `op` allocates and does not give back
+template <typename Fn>
+long allocs_left_by(Fn&& op)
+{
+    auto live = live_allocs;
+    op();
+    return live_allocs - live;
+}
+
+#ifdef IMMER_NO_EXCEPTIONS
+
+// allocations can not be made to fail when they can not report it
+template <typename Fn>
+void check_alloc_failures(Fn&& op)
+{
+    op();
+}
+
+#else
+
 // runs `op` once for every allocation it makes, having that
 // allocation fail, until it finally gets through; a failed run must
 // give back everything it took
@@ -117,7 +148,34 @@ void check_alloc_failures(Fn&& op)
     }
 }
 
+#endif // IMMER_NO_EXCEPTIONS
+
 } // namespace
+
+TEST_CASE("bts alloc: everything is given back")
+{
+    REQUIRE(tracked::instances() == 0);
+    {
+        auto values = make_values(85, 2);
+        auto others = make_values(60, 3, 1);
+
+        CHECK(allocs_left_by([&] {
+                  auto t = tree_t::from_sorted(values.begin(), values.end());
+                  auto u = tree_t::from_range(others.rbegin(), others.rend());
+                  auto e = tree_t::owner_t{};
+                  for (auto key : {-1, 41, 0, 84, 168, 171})
+                      t = t.add({key, tracked{key}})
+                              .sub(key + 2)
+                              .union_keep_other(u.drop(7))
+                              .difference(u.take(3));
+                  for (auto key = 0; key < 100; ++key) {
+                      u.add_mut(e, {key, tracked{key}});
+                      u.sub_mut(e, key + 100);
+                  }
+              }) == 0);
+    }
+    CHECK(tracked::instances() == 0);
+}
 
 TEST_CASE("bts alloc: building from a range")
 {
@@ -220,5 +278,3 @@ TEST_CASE("bts alloc: transient operations")
     }
     CHECK(tracked::instances() == 0);
 }
-
-#endif // IMMER_NO_EXCEPTIONS
