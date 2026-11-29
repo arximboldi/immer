@@ -25,6 +25,8 @@ using gc_memory = immer::memory_policy<immer::heap_policy<immer::gc_heap>,
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size)
 {
+    auto guard = immer::gc_disable_guard{};
+
     constexpr auto var_count = 8;
 
     using map_t =

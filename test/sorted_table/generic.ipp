@@ -14,6 +14,8 @@
 
 #include <immer/algorithm.hpp>
 
+#include "test/util.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -340,6 +342,8 @@ struct unassignable_item
 
 TEST_CASE("sorted_table: values that can not be assigned")
 {
+    IMMER_GC_TEST_GUARD;
+
     using table_t = SORTED_TABLE_T<unassignable_item>;
     static_assert(!std::is_move_assignable<table_t::value_type>::value, "");
 

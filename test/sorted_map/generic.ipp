@@ -556,6 +556,8 @@ struct unassignable
 
 TEST_CASE("sorted_map: values that can not be assigned")
 {
+    IMMER_GC_TEST_GUARD;
+
     using map_t = SORTED_MAP_T<int, unassignable>;
     static_assert(!std::is_move_assignable<map_t::value_type>::value, "");
 
@@ -630,6 +632,8 @@ struct listable
 TEST_CASE("sorted_map: keys and values that can be made out of a list of "
           "themselves")
 {
+    IMMER_GC_TEST_GUARD;
+
     using map_t = SORTED_MAP_T<listable, listable>;
     auto values = std::vector<std::pair<listable, listable>>{};
     for (auto i = 0; i < 300; ++i)

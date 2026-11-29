@@ -203,6 +203,8 @@ struct partial_less
 
 TEST_CASE("sorted_set: lookups with keys equivalent to many values")
 {
+    IMMER_GC_TEST_GUARD;
+
     using pair_t = std::pair<int, int>;
     using set_t  = SORTED_SET_T<pair_t, partial_less>;
 
@@ -456,6 +458,8 @@ struct unassignable
 
 TEST_CASE("sorted_set: values that can not be assigned")
 {
+    IMMER_GC_TEST_GUARD;
+
     using set_t = SORTED_SET_T<unassignable>;
     static_assert(!std::is_move_assignable<set_t::value_type>::value, "");
 
@@ -515,6 +519,8 @@ struct listable
 
 TEST_CASE("sorted_set: values that can be made out of a list of themselves")
 {
+    IMMER_GC_TEST_GUARD;
+
     using set_t = SORTED_SET_T<listable>;
     auto values = std::vector<listable>{};
     for (auto i = 0; i < 300; ++i)
