@@ -106,8 +106,10 @@ struct btree
     static node_t* empty_root()
     {
         static const auto empty_ = [] {
-            constexpr auto size = node_t::sizeof_leaf_n(0u);
-            static std::aligned_storage_t<size, alignof(node_t)> storage;
+            // an empty leaf needs less than this, but an object can
+            // not be made where its type does not fit
+            static std::aligned_storage_t<sizeof(node_t), alignof(node_t)>
+                storage;
             return node_t::make_leaf_into(&storage, 0u);
         }();
         return empty_->inc();

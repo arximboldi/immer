@@ -20,10 +20,10 @@
 #include <type_traits>
 #include <utility>
 
-// Nodes are allocated at a size that may be smaller than sizeof(node)
-// (the empty singleton, and whichever of the two kinds is smaller),
-// which some GCC versions flag with false positives.  Same situation
-// as in hamts/node.hpp.
+// The contents of a node are reached by reinterpreting storage that is
+// declared smaller than what a node of the bigger of the two kinds
+// holds, which some GCC versions flag with false positives.  Same
+// situation as in hamts/node.hpp.
 #if !defined(_MSC_VER)
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic push
@@ -77,10 +77,17 @@ struct node
         aligned_storage_for<K> keys[branches<B> - 1u];
     };
 
-    union data_t
+    // A node is of one of the two kinds, and it is allocated with
+    // room for that kind only.  Its type declares just as much as
+    // the smaller of them takes, so that no node is ever allocated
+    // smaller than its type, and the accessors below reinterpret
+    // this storage as what the node actually is.
+    struct data_t
     {
-        leaf_t leaf;
-        inner_t inner;
+        alignas(leaf_t) alignas(
+            inner_t) unsigned char buffer[sizeof(leaf_t) < sizeof(inner_t)
+                                              ? sizeof(leaf_t)
+                                              : sizeof(inner_t)];
     };
 
     struct impl_data_t
@@ -102,10 +109,14 @@ struct node
                sizeof(aligned_storage_for<T>) * count;
     }
 
-    constexpr static std::size_t max_sizeof_leaf = sizeof_leaf_n(branches<BL>);
+    // the type of a node may still be bigger than its contents, by
+    // the padding at its end
+    constexpr static std::size_t max_sizeof_leaf =
+        (std::max) (sizeof_leaf_n(branches<BL>), sizeof(impl_t));
 
     constexpr static std::size_t max_sizeof_inner =
-        immer_offsetof(impl_t, d.data) + sizeof(inner_t);
+        (std::max) (immer_offsetof(impl_t, d.data) + sizeof(inner_t),
+                    sizeof(impl_t));
 
     // Nodes are always allocated at full capacity so that (a) the
     // heap can serve them from fixed-size free lists and (b) owned
@@ -121,53 +132,41 @@ struct node
 
     count_t count() const { return impl.d.count; }
 
+    inner_t* inner()
+    {
+        IMMER_ASSERT_TAGGED(kind() == kind_t::inner);
+        return reinterpret_cast<inner_t*>(impl.d.data.buffer);
+    }
+
+    const inner_t* inner() const
+    {
+        IMMER_ASSERT_TAGGED(kind() == kind_t::inner);
+        return reinterpret_cast<const inner_t*>(impl.d.data.buffer);
+    }
+
     T* values()
     {
         IMMER_ASSERT_TAGGED(kind() == kind_t::leaf);
-        return reinterpret_cast<T*>(impl.d.data.leaf.buffer);
+        return reinterpret_cast<T*>(impl.d.data.buffer);
     }
 
     const T* values() const
     {
         IMMER_ASSERT_TAGGED(kind() == kind_t::leaf);
-        return reinterpret_cast<const T*>(impl.d.data.leaf.buffer);
+        return reinterpret_cast<const T*>(impl.d.data.buffer);
     }
 
-    K* keys()
-    {
-        IMMER_ASSERT_TAGGED(kind() == kind_t::inner);
-        return reinterpret_cast<K*>(impl.d.data.inner.keys);
-    }
+    K* keys() { return reinterpret_cast<K*>(inner()->keys); }
 
-    const K* keys() const
-    {
-        IMMER_ASSERT_TAGGED(kind() == kind_t::inner);
-        return reinterpret_cast<const K*>(impl.d.data.inner.keys);
-    }
+    const K* keys() const { return reinterpret_cast<const K*>(inner()->keys); }
 
-    node_t** children()
-    {
-        IMMER_ASSERT_TAGGED(kind() == kind_t::inner);
-        return impl.d.data.inner.children;
-    }
+    node_t** children() { return inner()->children; }
 
-    node_t* const* children() const
-    {
-        IMMER_ASSERT_TAGGED(kind() == kind_t::inner);
-        return impl.d.data.inner.children;
-    }
+    node_t* const* children() const { return inner()->children; }
 
-    local_size_t* sizes()
-    {
-        IMMER_ASSERT_TAGGED(kind() == kind_t::inner);
-        return impl.d.data.inner.sizes;
-    }
+    local_size_t* sizes() { return inner()->sizes; }
 
-    const local_size_t* sizes() const
-    {
-        IMMER_ASSERT_TAGGED(kind() == kind_t::inner);
-        return impl.d.data.inner.sizes;
-    }
+    const local_size_t* sizes() const { return inner()->sizes; }
 
     static refs_t& refs(const node_t* x)
     {
@@ -196,12 +195,14 @@ struct node
 
     static node_t* make_leaf_n(count_t n)
     {
+        static_assert(sizeof(node_t) <= max_sizeof_leaf, "");
         assert(n <= branches<BL>);
         return make_leaf_into(leaf_heap::allocate(max_sizeof_leaf), n);
     }
 
     static node_t* make_inner_n(count_t n)
     {
+        static_assert(sizeof(node_t) <= max_sizeof_inner, "");
         assert(n >= 1u && n <= branches<B>);
         auto p = new (inner_heap::allocate(max_sizeof_inner)) node_t;
 #if IMMER_TAGGED_NODE
