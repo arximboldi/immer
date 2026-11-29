@@ -224,6 +224,61 @@ TEST_CASE("A corrupted sorted pool can not produce a broken container")
     }
 }
 
+namespace {
+
+// builds pools by hand, for trees narrow enough to draw them
+struct handmade_pool
+{
+    using container_t = immer::
+        sorted_set<int, std::less<int>, immer::default_memory_policy, 2u, 2u>;
+    using pool_t = immer::persist::bts::container_input_pool<container_t>;
+
+    pool_t pool{.bits = 2u, .bits_leaf = 2u, .leaves = {}, .inners = {}};
+    std::size_t next_id{};
+
+    immer::persist::node_id leaf(immer::array<int> values)
+    {
+        const auto id = immer::persist::node_id{next_id++};
+        pool.leaves   = std::move(pool.leaves).set(id, {std::move(values)});
+        return id;
+    }
+
+    immer::persist::node_id inner(immer::vector<immer::persist::node_id> nodes)
+    {
+        const auto id = immer::persist::node_id{next_id++};
+        pool.inners   = std::move(pool.inners).set(id, {std::move(nodes)});
+        return id;
+    }
+
+    container_t load(immer::persist::node_id root) const
+    {
+        return immer::persist::bts::container_loader<container_t>{pool}.load(
+            root);
+    }
+};
+
+} // namespace
+
+TEST_CASE("Sorted pools can be made by hand")
+{
+    auto p          = handmade_pool{};
+    const auto root = p.inner({p.leaf({1, 2}), p.leaf({3, 4, 5})});
+    CHECK(p.load(root) == handmade_pool::container_t{1, 2, 3, 4, 5});
+}
+
+TEST_CASE("A sorted pool reaching a node through many paths is rejected")
+{
+    // every level multiplies the number of paths to the leaf by four,
+    // up to 2^64 of them: a pool of 32 nodes describes more values
+    // than can be counted, let alone visited
+    auto p    = handmade_pool{};
+    auto node = p.leaf({1, 2, 3, 4});
+    for (auto i = 0; i < 31; ++i) {
+        node = p.inner({node, node, node, node});
+    }
+    REQUIRE_THROWS_AS(p.load(node), immer::persist::pool_exception);
+}
+
 TEST_CASE("Transforming a sorted map preserves the tree when the keys are "
           "untouched")
 {

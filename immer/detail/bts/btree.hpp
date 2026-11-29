@@ -1988,7 +1988,11 @@ struct btree
                 ok = ok && (i + 2u == n || Compare{}(keys[i], keys[i + 1u]));
             }
             auto total = size_t{0};
-            for (auto i = count_t{0}; i < n; ++i) {
+            // a tree found to be broken is not explored any further:
+            // one assembled from untrusted data may reach the same
+            // nodes through so many paths that walking them all never
+            // ends, yet no node is entered twice while the order holds
+            for (auto i = count_t{0}; ok && i < n; ++i) {
                 auto sub_lo = i == 0u ? lo : &keys[i - 1u];
                 auto sub_hi = i + 1u == n ? hi : &keys[i];
                 total += do_check(children[i], level - 1u, sub_lo, sub_hi, ok);
