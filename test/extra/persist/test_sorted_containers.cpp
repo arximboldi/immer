@@ -318,6 +318,25 @@ TEST_CASE("A sorted pool deeper than any valid tree is rejected")
         REQUIRE_THROWS_AS(p.load(node), immer::persist::pool_exception);
     }
 
+    SECTION("a level at a time")
+    {
+        // every load finds the depth of the levels below already known
+        auto p     = handmade_pool{};
+        auto node  = p.leaf({1, 2});
+        auto nodes = std::vector<immer::persist::node_id>{};
+        for (auto i = 0; i < too_deep; ++i) {
+            node = p.inner({node});
+            nodes.push_back(node);
+        }
+        auto loader =
+            immer::persist::bts::container_loader<handmade_pool::container_t>{
+                p.pool};
+        for (auto i = 0; i < too_deep; i += 10) {
+            REQUIRE_THROWS_AS(loader.load(nodes[i]),
+                              immer::persist::pool_exception);
+        }
+    }
+
     SECTION("below any other child")
     {
         auto p    = handmade_pool{};

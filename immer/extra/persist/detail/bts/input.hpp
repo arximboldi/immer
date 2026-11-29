@@ -57,8 +57,8 @@ class tree_too_deep_exception : public pool_exception
 public:
     tree_too_deep_exception(node_id id, std::size_t max_depth)
         : pool_exception{fmt::format(
-              "Node {} has more than {} levels of nodes above it, which is "
-              "more than a tree can have",
+              "Node {} is part of a path of more than {} inner nodes, which "
+              "is more than a tree can have",
               id,
               max_depth)}
     {
@@ -313,9 +313,15 @@ private:
                 if (p->children.empty()) {
                     throw invalid_children_count{id};
                 }
-                check_depth(id, loading_nodes);
-                return 1u + get_node_depth(p->children.front(),
-                                           std::move(loading_nodes).insert(id));
+                const auto above = loading_nodes.size();
+                check_depth(id, above + 1u);
+                const auto depth =
+                    1u + get_node_depth(p->children.front(),
+                                        std::move(loading_nodes).insert(id));
+                // the levels below may have been counted by an earlier
+                // load, without ever going through them from here
+                check_depth(id, above + depth);
+                return depth;
             }
             throw invalid_node_id{id};
         }();
@@ -336,7 +342,7 @@ private:
                 if (loading_nodes.count(id)) {
                     throw pool_has_cycles{id};
                 }
-                check_depth(id, loading_nodes);
+                check_depth(id, loading_nodes.size() + 1u);
                 loading_nodes = std::move(loading_nodes).insert(id);
                 auto result   = std::size_t{};
                 for (const auto& child_id : p->children) {
@@ -350,15 +356,16 @@ private:
         return size;
     }
 
-    // `ancestors` are the inner nodes on the way down to the inner
-    // node `id`.  A valid tree has a bounded number of levels, so a
-    // longer path can only belong to a corrupted pool, and following
-    // it to its end could exhaust the stack.
-    void check_depth(node_id id, const nodes_set_t& ancestors) const
+    // `length` is the number of inner nodes known to be on a path
+    // that goes through the inner node `id`.  A valid tree has a
+    // bounded number of levels, so a longer path can only belong to a
+    // corrupted pool, and following it to its end could exhaust the
+    // stack.
+    void check_depth(node_id id, std::size_t length) const
     {
         constexpr auto max_depth =
             immer::detail::bts::max_depth<btree_t::bits, std::size_t>;
-        if (ancestors.size() >= max_depth) {
+        if (length > max_depth) {
             throw tree_too_deep_exception{id, max_depth};
         }
     }
