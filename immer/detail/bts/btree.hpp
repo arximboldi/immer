@@ -227,11 +227,13 @@ struct btree
             }
         }
         while (cur.size() > 1u) {
-            auto sizes = plan(cur.size(), branches<B>, min_branches<B>);
-            auto next  = std::vector<node_t*>{};
-            next.reserve(sizes.size());
+            auto next     = std::vector<node_t*>{};
             auto consumed = size_t{0};
             IMMER_TRY {
+                // planning the level allocates too, and the nodes of
+                // the level below have no other owner yet
+                auto sizes = plan(cur.size(), branches<B>, min_branches<B>);
+                next.reserve(sizes.size());
                 for (auto sz : sizes) {
                     auto p     = node_t::make_inner_n(static_cast<count_t>(sz));
                     auto built = count_t{0};
