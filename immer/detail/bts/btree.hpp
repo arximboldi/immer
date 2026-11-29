@@ -697,12 +697,19 @@ struct btree
                         nullptr,
                         false};
             }
-            if (inplace_split && attach_nothrow && p->can_mutate(e)) {
-                // the right sibling is allocated before anything is
-                // mutated; everything past this point is nothrow
-                auto right = node_t::owned(node_t::make_leaf_n(0u), e);
-                node_t::split_leaf_insert_mut(p, right, idx, std::move(v));
-                return {p, right, true};
+            if (attach_nothrow && p->can_mutate(e)) {
+                auto right = detail::static_if<inplace_split, node_t*>(
+                    [&](auto) {
+                        // the right sibling is allocated before
+                        // anything is mutated; everything past this
+                        // point is nothrow
+                        auto q = node_t::owned(node_t::make_leaf_n(0u), e);
+                        node_t::split_leaf_insert_mut(p, q, idx, std::move(v));
+                        return q;
+                    },
+                    [](auto) { return nullptr; });
+                if (right)
+                    return {p, right, true};
             }
             auto lr = node_t::copy_leaf_split_insert(p, idx, std::move(v));
             node_t::owned(lr.first, e);
@@ -720,8 +727,12 @@ struct btree
             return {r.node, r.split, false};
         }
         auto idx = inner_index(p, KeyFn{}(v));
-        if (inplace_donate && level == 1u)
-            idx = donate_before_split(e, p, idx, KeyFn{}(v));
+        if (level == 1u)
+            idx = detail::static_if<inplace_donate, count_t>(
+                [&](auto) {
+                    return donate_before_split(e, p, idx, KeyFn{}(v));
+                },
+                [&](auto) { return idx; });
         auto child = p->children()[idx];
         auto r     = do_add_mut(e,
                             child,
@@ -747,33 +758,40 @@ struct btree
             // the child kept itself as the left half; this attach
             // was promised nothrow before descending
             assert(p->count() < branches<B>);
-            node_t::insert_child_mut(p,
-                                     idx,
-                                     first_key(r.split, level - 1u),
-                                     r.split,
-                                     subtree_size(r.node, level - 1u),
-                                     subtree_size(r.split, level - 1u),
-                                     delta);
+            detail::static_if<inplace_split>([&](auto) {
+                node_t::insert_child_mut(p,
+                                         idx,
+                                         first_key(r.split, level - 1u),
+                                         r.split,
+                                         subtree_size(r.node, level - 1u),
+                                         subtree_size(r.split, level - 1u),
+                                         delta);
+            });
             return {p, nullptr, true};
         }
         IMMER_TRY {
             decltype(auto) sep = first_key(r.split, level - 1u);
             auto size_l        = subtree_size(r.node, level - 1u);
             if (p->count() < branches<B>) {
-                if (inplace_split) {
-                    // nothrow: swap in the copied halves in place
-                    p->children()[idx] = r.node;
-                    if (child->dec())
-                        node_t::delete_deep(child, level - 1u);
-                    node_t::insert_child_mut(p,
-                                             idx,
-                                             sep,
-                                             r.split,
-                                             size_l,
-                                             subtree_size(r.split, level - 1u),
-                                             delta);
+                auto done = detail::static_if<inplace_split, bool>(
+                    [&](auto) {
+                        // nothrow: swap in the copied halves in place
+                        p->children()[idx] = r.node;
+                        if (child->dec())
+                            node_t::delete_deep(child, level - 1u);
+                        node_t::insert_child_mut(
+                            p,
+                            idx,
+                            sep,
+                            r.split,
+                            size_l,
+                            subtree_size(r.split, level - 1u),
+                            delta);
+                        return true;
+                    },
+                    [](auto) { return false; });
+                if (done)
                     return {p, nullptr, true};
-                }
                 auto dst = node_t::owned(
                     node_t::copy_inner_insert_split(
                         p, idx, r.node, r.split, sep, size_l, delta),

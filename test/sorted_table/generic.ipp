@@ -20,6 +20,8 @@
 #include <map>
 #include <random>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -304,6 +306,70 @@ TEST_CASE("sorted_table: move optimized operations")
     t = std::move(t).erase(0);
     CHECK(t.size() == 99);
     REQUIRE(t.impl().check_tree());
+}
+
+namespace {
+
+// copyable, but not assignable
+struct unassignable_item
+{
+    int id; // updates rewrite the key of the result, as in any table
+    const int value;
+
+    unassignable_item(int id_ = 0, int value_ = 0)
+        : id{id_}
+        , value{value_}
+    {
+    }
+
+    // user provided, to keep the type from being trivially copyable
+    unassignable_item(const unassignable_item& other)
+        : id{other.id}
+        , value{other.value}
+    {
+    }
+};
+
+} // namespace
+
+TEST_CASE("sorted_table: values that can not be assigned")
+{
+    using table_t = SORTED_TABLE_T<unassignable_item>;
+    static_assert(!std::is_move_assignable<table_t::value_type>::value, "");
+
+    // the operations that edit in place fall back to copying nodes
+    auto v = table_t{};
+    for (auto i = 0; i < 300; ++i)
+        v = std::move(v).insert({i, i});
+    v = std::move(v).insert({50, -50});
+    v = std::move(v).erase(51);
+    v = std::move(v).update_if_exists(52, [](auto x) {
+        return unassignable_item{x.id, x.value * 2};
+    });
+    REQUIRE(v.impl().check_tree());
+    CHECK(v.size() == 299);
+    CHECK(v.at(50).value == -50);
+    CHECK(v.find(51) == nullptr);
+    CHECK(v.at(52).value == 104);
+
+    auto t = v.transient();
+    for (auto i = 300; i < 500; ++i)
+        t.insert({i, i});
+    t.insert({51, 51});
+    t.erase(52);
+    t.update_if_exists(53, [](auto x) {
+        return unassignable_item{x.id, x.value + 1};
+    });
+    auto v2 = t.persistent();
+    REQUIRE(v.impl().check_tree());
+    REQUIRE(v2.impl().check_tree());
+    CHECK(v.size() == 299);
+    CHECK(v2.size() == 499);
+    CHECK(v2.at(51).value == 51);
+    CHECK(v2.find(52) == nullptr);
+    CHECK(v.at(52).value == 104);
+    CHECK(v2.at(53).value == 54);
+    CHECK(v2.at(499).value == 499);
 }
 
 TEST_CASE("sorted_table: bigger table")

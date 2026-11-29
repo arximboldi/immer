@@ -334,6 +334,64 @@ TEST_CASE("sorted_set: move optimized operations")
     REQUIRE(v.impl().check_tree());
 }
 
+namespace {
+
+// copyable, but not assignable
+struct unassignable
+{
+    const int value;
+
+    unassignable(int v = 0)
+        : value{v}
+    {
+    }
+
+    // user provided, to keep the type from being trivially copyable
+    unassignable(const unassignable& other)
+        : value{other.value}
+    {
+    }
+
+    bool operator<(const unassignable& other) const
+    {
+        return value < other.value;
+    }
+};
+
+} // namespace
+
+TEST_CASE("sorted_set: values that can not be assigned")
+{
+    using set_t = SORTED_SET_T<unassignable>;
+    static_assert(!std::is_move_assignable<set_t::value_type>::value, "");
+
+    // the operations that edit in place fall back to copying nodes
+    auto v = set_t{};
+    for (auto i = 0; i < 300; ++i)
+        v = std::move(v).insert(i);
+    v = std::move(v).insert(50);
+    v = std::move(v).erase(51);
+    REQUIRE(v.impl().check_tree());
+    CHECK(v.size() == 299u);
+    CHECK(v.count(50) == 1u);
+    CHECK(v.count(51) == 0u);
+
+    auto t = v.transient();
+    for (auto i = 300; i < 500; ++i)
+        t.insert(i);
+    t.insert(51);
+    t.erase(52);
+    auto v2 = t.persistent();
+    REQUIRE(v.impl().check_tree());
+    REQUIRE(v2.impl().check_tree());
+    CHECK(v.size() == 299u);
+    CHECK(v2.size() == 499u);
+    CHECK(v2.count(51) == 1u);
+    CHECK(v2.count(52) == 0u);
+    CHECK(v.count(52) == 1u);
+    CHECK(v2.count(499) == 1u);
+}
+
 TEST_CASE("sorted_set: bigger set")
 {
     auto values = std::vector<int>{};

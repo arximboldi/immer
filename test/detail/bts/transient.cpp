@@ -97,6 +97,59 @@ struct combine_throwing_assign
     }
 };
 
+// copyable, but not assignable
+struct fixed
+{
+    const int key;
+    const int value;
+
+    fixed(int k, int v = 0)
+        : key{k}
+        , value{v}
+    {
+    }
+
+    // user provided, to keep the type from being trivially copyable
+    fixed(const fixed& other)
+        : key{other.key}
+        , value{other.value}
+    {
+    }
+
+    bool operator<(const fixed& other) const { return key < other.key; }
+};
+
+struct fixed_key_fn
+{
+    const int& operator()(const fixed& x) const noexcept { return x.key; }
+};
+
+// values that can not be assigned, with keys that can
+using fixed_map = btree<fixed,
+                        fixed_key_fn,
+                        std::less<int>,
+                        immer::default_memory_policy,
+                        2u,
+                        2u>;
+
+// neither the values nor the keys can be assigned
+using fixed_set = btree<fixed,
+                        identity_fn,
+                        std::less<fixed>,
+                        immer::default_memory_policy,
+                        2u,
+                        2u>;
+
+struct project_fixed_value
+{
+    int operator()(const fixed& x) const noexcept { return x.value; }
+};
+
+struct combine_fixed
+{
+    fixed operator()(int key, int value) const { return {key, value}; }
+};
+
 struct project_second
 {
     template <typename P>
@@ -462,6 +515,83 @@ TEST_CASE("bts transient: leaves split in place when the parent has room")
             CHECK(find_ptr(t, k) != nullptr);
     }
     CHECK(tracked::instances() == 0);
+}
+
+namespace {
+
+template <typename Tree, typename Value, typename Key>
+void check_unassignable(Value make_value(int, int), Key make_key(int))
+{
+    auto run = [&](int universe, int n_ops, unsigned seed) {
+        auto e       = typename Tree::owner_t{};
+        auto tree    = Tree::empty();
+        auto engine  = std::default_random_engine{seed};
+        auto key_gen = std::uniform_int_distribution<int>{0, universe - 1};
+        auto op_gen  = std::uniform_int_distribution<int>{0, 99};
+        auto oracle  = std::map<int, int>{};
+        auto snaps   = std::vector<std::pair<Tree, std::map<int, int>>>{};
+        for (auto op = 0; op < n_ops; ++op) {
+            auto k = key_gen(engine);
+            if (op_gen(engine) < 65) {
+                tree.add_mut(e, make_value(k, op));
+                oracle[k] = op;
+            } else {
+                tree.sub_mut(e, make_key(k));
+                oracle.erase(k);
+            }
+            REQUIRE(tree.check_tree());
+            REQUIRE(tree.size == oracle.size());
+            if (op % 500 == 0)
+                snaps.emplace_back(tree, oracle); // freeze a copy mid-batch
+        }
+        snaps.emplace_back(tree, oracle);
+        for (auto& s : snaps) {
+            REQUIRE(s.first.check_tree());
+            REQUIRE(s.first.size == s.second.size());
+            for (auto& kv : s.second) {
+                auto p = find_ptr(s.first, make_key(kv.first));
+                REQUIRE(p != nullptr);
+                REQUIRE(p->value == kv.second);
+            }
+        }
+    };
+    run(40, 1000, 42);
+    run(1000, 3000, 1984);
+}
+
+} // namespace
+
+TEST_CASE("bts transient: values that can not be assigned")
+{
+    static_assert(!std::is_move_assignable<fixed>::value, "");
+    static_assert(!fixed_map::inplace_values, "");
+    static_assert(!fixed_set::inplace_values && !fixed_set::inplace_keys, "");
+
+    // the in-place paths are compiled out and every edit falls back
+    // to copying the node
+    check_unassignable<fixed_map, fixed, int>(
+        [](int k, int v) { return fixed{k, v}; }, [](int k) { return k; });
+    check_unassignable<fixed_set, fixed, fixed>(
+        [](int k, int v) { return fixed{k, v}; },
+        [](int k) { return fixed{k}; });
+
+    auto e = fixed_map::owner_t{};
+    auto t = fixed_map::empty();
+    for (auto i = 0; i < 100; ++i)
+        t.add_mut(e, {i, i});
+    t.template update_mut<project_fixed_value,
+                          immer::detail::constantly<int, 0>,
+                          combine_fixed>(e, 50, [](int v) { return v + 1; });
+    t.template update_mut<project_fixed_value,
+                          immer::detail::constantly<int, 0>,
+                          combine_fixed>(e, 500, [](int v) { return v + 1; });
+    t.template update_if_exists_mut<project_fixed_value, combine_fixed>(
+        e, 51, [](int v) { return v + 2; });
+    REQUIRE(t.check_tree());
+    CHECK(t.size == 101u);
+    CHECK(find_ptr(t, 50)->value == 51);
+    CHECK(find_ptr(t, 500)->value == 1);
+    CHECK(find_ptr(t, 51)->value == 53);
 }
 
 #ifndef IMMER_NO_EXCEPTIONS

@@ -490,6 +490,73 @@ TEST_CASE("sorted_map: move optimized operations")
     REQUIRE(v.impl().check_tree());
 }
 
+namespace {
+
+// copyable, but not assignable
+struct unassignable
+{
+    const int value;
+
+    unassignable(int v = 0)
+        : value{v}
+    {
+    }
+
+    // user provided, to keep the type from being trivially copyable
+    unassignable(const unassignable& other)
+        : value{other.value}
+    {
+    }
+};
+
+} // namespace
+
+TEST_CASE("sorted_map: values that can not be assigned")
+{
+    using map_t = SORTED_MAP_T<int, unassignable>;
+    static_assert(!std::is_move_assignable<map_t::value_type>::value, "");
+
+    // the operations that edit in place fall back to copying nodes
+    auto v = map_t{};
+    for (auto i = 0; i < 200; ++i)
+        v = std::move(v).set(i, i);
+    for (auto i = 200; i < 300; ++i)
+        v = std::move(v).insert({i, i});
+    v = std::move(v).set(50, -50);
+    v = std::move(v).erase(51);
+    v = std::move(v).update(52, [](auto x) { return x.value * 2; });
+    v = std::move(v).update(1000, [](auto x) { return x.value + 1; });
+    v = std::move(v).update_if_exists(53, [](auto x) { return x.value * 2; });
+    REQUIRE(v.impl().check_tree());
+    CHECK(v.size() == 300u);
+    CHECK(v.at(50).value == -50);
+    CHECK(v.find(51) == nullptr);
+    CHECK(v.at(52).value == 104);
+    CHECK(v.at(1000).value == 1);
+    CHECK(v.at(53).value == 106);
+
+    auto t = v.transient();
+    for (auto i = 300; i < 500; ++i)
+        t.set(i, i);
+    t.insert({51, 51});
+    t.set(50, 50);
+    t.erase(52);
+    t.update(53, [](auto x) { return x.value + 1; });
+    t.update_if_exists(54, [](auto x) { return x.value + 1; });
+    auto v2 = t.persistent();
+    REQUIRE(v.impl().check_tree());
+    REQUIRE(v2.impl().check_tree());
+    CHECK(v.size() == 300u);
+    CHECK(v2.size() == 500u);
+    CHECK(v.at(50).value == -50);
+    CHECK(v2.at(50).value == 50);
+    CHECK(v2.at(51).value == 51);
+    CHECK(v2.find(52) == nullptr);
+    CHECK(v2.at(53).value == 107);
+    CHECK(v2.at(54).value == 55);
+    CHECK(v2.at(499).value == 499);
+}
+
 TEST_CASE("sorted_map: bigger map")
 {
     auto values = std::vector<std::pair<int, int>>{};
