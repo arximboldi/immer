@@ -215,6 +215,9 @@ private:
                 throw same_depth_children_exception{
                     id, level - 1u, child_id, child_depth};
             }
+            if (get_node_size(child_id, {}) == 0u) {
+                throw invalid_children_count{child_id};
+            }
             children.push_back(load_node(child_id, level - 1u, loading_nodes));
         }
 
@@ -257,7 +260,7 @@ private:
             node = node->children()[0];
         }
         // a leaf reachable from an inner node can not be empty, as
-        // guaranteed by the checks in load_inner and load_leaf
+        // guaranteed by the checks in load_inner
         assert(node->count() > 0u);
         return node->values()[0];
     }

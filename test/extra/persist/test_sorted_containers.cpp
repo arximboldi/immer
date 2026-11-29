@@ -199,6 +199,14 @@ TEST_CASE("A corrupted sorted pool can not produce a broken container")
         expect_broken(broken);
     }
 
+    SECTION("empty leaves below an inner node")
+    {
+        auto broken  = pool_json;
+        auto& leaves = broken["value0"]["leaves"];
+        leaves[0][1] = json_t::array();
+        expect_broken(broken);
+    }
+
     SECTION("a cycle of inner nodes")
     {
         auto broken  = pool_json;
