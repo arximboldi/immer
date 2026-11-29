@@ -857,6 +857,15 @@ struct node
         return n;
     }
 
+    // replaces the value at `idx` of a mutable leaf with `v`;
+    // requires nothrow move assignment of `T`
+    static void replace_value_mut(node_t* p, count_t idx, T v)
+    {
+        IMMER_ASSERT_TAGGED(p->kind() == kind_t::leaf);
+        assert(idx < p->count());
+        p->values()[idx] = std::move(v);
+    }
+
     // inserts `v` at `idx` in a mutable leaf with spare capacity;
     // requires nothrow move construction and assignment of `T`
     static void insert_value_mut(node_t* p, count_t idx, T v)

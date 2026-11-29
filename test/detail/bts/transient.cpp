@@ -51,6 +51,52 @@ using tracked_small = btree<tracked,
                             2u,
                             2u>;
 
+struct throwing_assign
+{
+    int key;
+    int value;
+
+    throwing_assign(int key_ = 0, int value_ = 0)
+        : key{key_}
+        , value{value_}
+    {
+    }
+
+    throwing_assign(const throwing_assign&)            = default;
+    throwing_assign(throwing_assign&&) noexcept        = default;
+    throwing_assign& operator=(const throwing_assign&) = default;
+    throwing_assign& operator=(throwing_assign&&)
+    {
+        key = 1000;
+        throw std::runtime_error{"move assignment"};
+    }
+};
+
+struct throwing_assign_key_fn
+{
+    int operator()(const throwing_assign& x) const noexcept { return x.key; }
+};
+
+using throwing_assign_tree = btree<throwing_assign,
+                                   throwing_assign_key_fn,
+                                   std::less<int>,
+                                   immer::default_memory_policy,
+                                   2u,
+                                   2u>;
+
+struct project_throwing_assign_value
+{
+    int operator()(const throwing_assign& x) const noexcept { return x.value; }
+};
+
+struct combine_throwing_assign
+{
+    throwing_assign operator()(int key, int value) const
+    {
+        return {key, value};
+    }
+};
+
 struct project_second
 {
     template <typename P>
@@ -120,6 +166,27 @@ TEST_CASE("bts transient: add_mut edits owned nodes in place")
     CHECK(t.root == r2); // the inner root is edited in place
     REQUIRE(t.check_tree());
     CHECK(t.size == 6u);
+}
+
+TEST_CASE("bts transient: replacements avoid throwing move assignment")
+{
+    auto e = throwing_assign_tree::owner_t{};
+    auto t = throwing_assign_tree::empty();
+    t.add_mut(e, {1, 10});
+    t.add_mut(e, {2, 20});
+    t.add_mut(e, {3, 30});
+
+    t.add_mut(e, {2, 200});
+    REQUIRE(t.check_tree());
+    REQUIRE(find_ptr(t, 2) != nullptr);
+    CHECK(find_ptr(t, 2)->value == 200);
+
+    t.template update_if_exists_mut<project_throwing_assign_value,
+                                    combine_throwing_assign>(
+        e, 2, [](int v) { return v + 1; });
+    REQUIRE(t.check_tree());
+    REQUIRE(find_ptr(t, 2) != nullptr);
+    CHECK(find_ptr(t, 2)->value == 201);
 }
 
 TEST_CASE("bts transient: mixed tape against an oracle")

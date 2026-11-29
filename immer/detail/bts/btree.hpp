@@ -666,8 +666,14 @@ struct btree
             if (found) {
                 added = false;
                 if (p->can_mutate(e)) {
-                    p->values()[idx] = std::move(v);
-                    return {p, nullptr, true};
+                    auto done = detail::static_if<inplace_values, bool>(
+                        [&](auto) {
+                            node_t::replace_value_mut(p, idx, std::move(v));
+                            return true;
+                        },
+                        [&](auto) { return false; });
+                    if (done)
+                        return {p, nullptr, true};
                 }
                 return {node_t::owned(
                             node_t::copy_leaf_replace(p, idx, std::move(v)), e),
@@ -1077,9 +1083,19 @@ struct btree
             if (idx >= n || Compare{}(k, KeyFn{}(p->values()[idx])))
                 return nullptr;
             if (p->can_mutate(e)) {
-                p->values()[idx] = Combine{}(
-                    k, std::forward<Fn>(fn)(Project{}(p->values()[idx])));
-                return p;
+                auto done = detail::static_if<inplace_values, bool>(
+                    [&](auto) {
+                        node_t::replace_value_mut(
+                            p,
+                            idx,
+                            Combine{}(k,
+                                      std::forward<Fn>(fn)(
+                                          Project{}(p->values()[idx]))));
+                        return true;
+                    },
+                    [&](auto) { return false; });
+                if (done)
+                    return p;
             }
             return node_t::owned(
                 node_t::copy_leaf_replace(
