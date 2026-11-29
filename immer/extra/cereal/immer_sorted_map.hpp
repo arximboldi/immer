@@ -8,6 +8,8 @@
 
 #include <immer/sorted_map.hpp>
 
+#include <stdexcept>
+
 namespace cereal {
 
 template <typename Archive,
@@ -45,6 +47,15 @@ std::enable_if_t<has_auto_id<K, T>::value>
 CEREAL_SAVE_FUNCTION_NAME(Archive& ar,
                           const immer::sorted_map<K, T, C, MP, B, BL>& m)
 {
+    // Only the values are saved, and their ids become the keys when
+    // loading.  That only gives back the same map when every value is
+    // stored under its own id, which is checked before saving any.
+    for (auto&& v : m) {
+        auto&& id = get_auto_id(v.second);
+        if (C{}(v.first, id) || C{}(id, v.first))
+            throw std::runtime_error{
+                "the key of an entry is not the id of its value"};
+    }
     ar(make_size_tag(static_cast<size_type>(m.size())));
     for (auto&& v : m)
         ar(v.second);

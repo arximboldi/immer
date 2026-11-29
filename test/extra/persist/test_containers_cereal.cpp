@@ -288,3 +288,16 @@ TEST_CASE("Sorted containers are serialized like the hashed ones, in order")
     }();
     REQUIRE(loaded == value);
 }
+
+TEST_CASE("A sorted map is not saved by its ids when they are not its keys")
+{
+    // only the values of such a map are saved, and their ids become
+    // the keys when loading: that must not change what the map holds
+    const auto value = immer::sorted_map<int, with_id>{
+        {5, with_id{.id = 5, .data = "fiver"}},
+        {7, with_id{.id = 42, .data = "misfiled"}},
+    };
+    auto os = std::ostringstream{};
+    auto ar = cereal::JSONOutputArchive{os};
+    REQUIRE_THROWS_AS(ar(value), std::runtime_error);
+}
