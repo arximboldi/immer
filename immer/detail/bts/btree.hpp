@@ -149,11 +149,23 @@ struct btree
         return result;
     }
 
+    // Telling whether a range is sorted reads its elements before they
+    // are put in the tree.  That is harmless unless the iterator hands
+    // out rvalues of some other type: finding the key of one of those
+    // takes a conversion, and the conversion takes its contents away.
+    template <typename Iter>
+    constexpr static bool can_peek =
+        !std::is_rvalue_reference<
+            typename std::iterator_traits<Iter>::reference>::value ||
+        std::is_same<
+            std::decay_t<typename std::iterator_traits<Iter>::reference>,
+            T>::value;
+
     template <typename Iter, typename Sent>
     static btree
     from_range_impl(Iter first, Sent last, std::forward_iterator_tag)
     {
-        if (is_sorted_unique(first, last))
+        if (can_peek<Iter> && is_sorted_unique(first, last))
             return from_sorted(first, last);
         return from_range_impl(first, last, std::input_iterator_tag{});
     }

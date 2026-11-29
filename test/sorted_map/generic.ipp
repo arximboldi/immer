@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <map>
 #include <random>
 #include <stdexcept>
@@ -83,6 +84,47 @@ TEST_CASE("sorted_map: constructors")
     CHECK(u.at(4) == 40);
     CHECK(u.at(5) == 50);
 }
+
+// a collector frees the nodes without destroying the texts in them
+#if !IMMER_IS_GC_TEST
+TEST_CASE("sorted_map: building from move iterators")
+{
+    auto long_text = [](int i) {
+        return "a text long enough to live on the heap #" + std::to_string(i);
+    };
+
+    // the elements of a standard map are not the ones stored here, so
+    // they are converted; sorted as they come, they are also packed
+    // into the tree directly
+    auto source = std::map<int, std::string>{};
+    for (auto i = 0; i < 100; ++i)
+        source[i] = long_text(i);
+    auto v = SORTED_MAP_T<int, std::string>(
+        std::make_move_iterator(source.begin()),
+        std::make_move_iterator(source.end()));
+    REQUIRE(v.impl().check_tree());
+    REQUIRE(v.size() == 100u);
+    for (auto i = 0; i < 100; ++i)
+        REQUIRE(v.at(i) == long_text(i));
+
+    // and so are these, which need no conversion
+    for (auto sorted : {true, false}) {
+        auto values = std::vector<std::pair<int, std::string>>{};
+        for (auto i = 0; i < 100; ++i)
+            values.push_back({sorted ? i : 99 - i, long_text(i)});
+        auto u = SORTED_MAP_T<int, std::string>(
+            std::make_move_iterator(values.begin()),
+            std::make_move_iterator(values.end()));
+        REQUIRE(u.impl().check_tree());
+        REQUIRE(u.size() == 100u);
+        for (auto i = 0; i < 100; ++i)
+            REQUIRE(u.at(sorted ? i : 99 - i) == long_text(i));
+        // the texts were moved, not copied
+        CHECK(values[50].second.empty());
+    }
+}
+
+#endif // !IMMER_IS_GC_TEST
 
 TEST_CASE("sorted_map: insert, set, find, count, at and operator[]")
 {
