@@ -279,6 +279,36 @@ TEST_CASE("A sorted pool reaching a node through many paths is rejected")
     REQUIRE_THROWS_AS(p.load(node), immer::persist::pool_exception);
 }
 
+TEST_CASE("A sorted pool deeper than any valid tree is rejected")
+{
+    // deep enough to exhaust the stack, if it was followed all the way
+    constexpr auto too_deep = 200000;
+
+    SECTION("below the first child")
+    {
+        auto p    = handmade_pool{};
+        auto node = p.leaf({1, 2});
+        for (auto i = 0; i < too_deep; ++i) {
+            node = p.inner({node});
+        }
+        REQUIRE_THROWS_AS(p.load(node), immer::persist::pool_exception);
+    }
+
+    SECTION("below any other child")
+    {
+        auto p    = handmade_pool{};
+        auto node = p.leaf({5, 6});
+        for (auto i = 0; i < too_deep; ++i) {
+            node = p.inner({node});
+        }
+        // the first children give the tree a depth of two
+        const auto left  = p.inner({p.leaf({1, 2})});
+        const auto right = p.inner({p.leaf({3, 4}), node});
+        const auto root  = p.inner({left, right});
+        REQUIRE_THROWS_AS(p.load(root), immer::persist::pool_exception);
+    }
+}
+
 TEST_CASE("Transforming a sorted map preserves the tree when the keys are "
           "untouched")
 {

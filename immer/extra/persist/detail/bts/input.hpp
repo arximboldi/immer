@@ -42,6 +42,19 @@ public:
     }
 };
 
+class tree_too_deep_exception : public pool_exception
+{
+public:
+    tree_too_deep_exception(node_id id, std::size_t max_depth)
+        : pool_exception{fmt::format(
+              "Node {} has more than {} levels of nodes above it, which is "
+              "more than a tree can have",
+              id,
+              max_depth)}
+    {
+    }
+};
+
 class incompatible_bits_parameters : public pool_exception
 {
 public:
@@ -69,7 +82,10 @@ public:
  * tree invariants (uniform depth, in-node capacities, global key
  * order, fill minima) are validated while loading and via the tree
  * checker before a container is handed out, so a corrupted pool can
- * not produce a broken container.
+ * not produce a broken container.  The work of rejecting one is
+ * bounded by the size of the pool: no path is followed deeper than a
+ * valid tree can be, and the tree checker stops at the first broken
+ * invariant.
  *
  * When a transforming function is provided, it is applied to the
  * values as they are loaded.  The transformation must preserve the
@@ -281,6 +297,7 @@ private:
                 if (p->children.empty()) {
                     throw invalid_children_count{id};
                 }
+                check_depth(id, loading_nodes);
                 return 1u + get_node_depth(p->children.front(),
                                            std::move(loading_nodes).insert(id));
             }
@@ -303,6 +320,7 @@ private:
                 if (loading_nodes.count(id)) {
                     throw pool_has_cycles{id};
                 }
+                check_depth(id, loading_nodes);
                 loading_nodes = std::move(loading_nodes).insert(id);
                 auto result   = std::size_t{};
                 for (const auto& child_id : p->children) {
@@ -314,6 +332,19 @@ private:
         }();
         sizes_ = std::move(sizes_).set(id, size);
         return size;
+    }
+
+    // `ancestors` are the inner nodes on the way down to the inner
+    // node `id`.  A valid tree has a bounded number of levels, so a
+    // longer path can only belong to a corrupted pool, and following
+    // it to its end could exhaust the stack.
+    void check_depth(node_id id, const nodes_set_t& ancestors) const
+    {
+        constexpr auto max_depth =
+            immer::detail::bts::max_depth<btree_t::bits, std::size_t>;
+        if (ancestors.size() >= max_depth) {
+            throw tree_too_deep_exception{id, max_depth};
+        }
     }
 
     void validate_bits_params() const
