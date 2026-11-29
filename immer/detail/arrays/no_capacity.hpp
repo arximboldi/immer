@@ -35,7 +35,10 @@ struct no_capacity
         static const auto node = [] {
             constexpr auto size = node_t::sizeof_n(0);
             static aligned_storage_t<size, alignof(std::max_align_t)> storage;
-            auto p = new (&storage) node_t{};
+            auto p = node_t::make_n_into(&storage, size, 0);
+            // empty_ below is destroyed at exit and drops its reference.
+            // Hold one more that is never released so the count can't
+            // reach zero and we never deallocate the static storage.
             p->refs().inc();
             return p;
         }();

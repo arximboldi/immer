@@ -13,6 +13,7 @@
 #include <immer/detail/type_traits.hpp>
 #include <immer/detail/util.hpp>
 
+#include <cassert>
 #include <cstddef>
 #include <limits>
 
@@ -65,9 +66,15 @@ struct node
         heap::deallocate(sizeof_n(cap), p);
     }
 
+    static node_t* make_n_into(void* buffer, size_t size, size_t n)
+    {
+        assert(size >= sizeof_n(n));
+        return new (buffer) node_t{};
+    }
+
     static node_t* make_n(size_t n)
     {
-        return new (heap::allocate(sizeof_n(n))) node_t{};
+        return make_n_into(heap::allocate(sizeof_n(n)), sizeof_n(n), n);
     }
 
     static node_t* make_e(edit_t e, size_t n)
