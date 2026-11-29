@@ -9,6 +9,7 @@
 #include <cassert>
 // include:intro/start
 #include <immer/sorted_set.hpp>
+#include <numeric>
 int main()
 {
     const auto v0 = immer::sorted_set<int>{3, 1, 2};
@@ -20,9 +21,6 @@ int main()
     assert(v0.front() == 1);
 
     // ranges between bounds can be traversed
-    auto sum = 0;
-    for (auto it = v1.lower_bound(1), e = v1.upper_bound(2); it != e; ++it)
-        sum += *it;
-    assert(sum == 3);
+    assert(std::accumulate(v1.lower_bound(1), v1.upper_bound(2), 0) == 3);
 }
 // include:intro/end
