@@ -169,10 +169,12 @@ TEST_CASE("A corrupted sorted pool can not produce a broken container")
     for (auto i = 0; i < 500; ++i) {
         s.insert(i);
     }
-    const auto value          = std::move(s).persistent();
-    const auto [pool, val_id] = immer::persist::bts::add_to_pool(value, {});
-    const auto pool_json      = json_t::parse(to_json(pool));
+    const auto value      = std::move(s).persistent();
+    const auto [pool, id] = immer::persist::bts::add_to_pool(value, {});
+    const auto pool_json  = json_t::parse(to_json(pool));
 
+    // a lambda can not capture a structured binding before C++20
+    const auto val_id        = id;
     const auto expect_broken = [&](json_t broken) {
         const auto loaded_pool =
             from_json<immer::persist::bts::container_input_pool<Container>>(
