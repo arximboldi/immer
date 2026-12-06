@@ -45,6 +45,29 @@ public:
     std::size_t real_count;
 };
 
+class tail_size_corrupted_exception : public pool_exception
+{
+public:
+    tail_size_corrupted_exception(node_id id_,
+                                  std::size_t expected_count_,
+                                  std::size_t real_count_)
+        : pool_exception{fmt::format("Loaded vector is corrupted. Tail "
+                                     "node ID {} should "
+                                     "have {} elements but it has {}",
+                                     id_,
+                                     expected_count_,
+                                     real_count_)}
+        , id{id_}
+        , expected_count{expected_count_}
+        , real_count{real_count_}
+    {
+    }
+
+    node_id id;
+    std::size_t expected_count;
+    std::size_t real_count;
+};
+
 class relaxed_node_not_allowed_exception : public pool_exception
 {
 public:
@@ -138,6 +161,20 @@ public:
         const auto depth = get_node_depth(info.root);
         const auto shift = get_shift_for_depth(B, BL, depth);
 
+        // The tree derives the tail position from tree_size alone, so a pool
+        // whose tail leaf disagrees with that size makes traversal read and
+        // destroy past the tail leaf. Reject it before the tree is built.
+        {
+            const auto tail_count = get_node_size(info.tail);
+            const auto tail_off =
+                tree_size ? (tree_size - 1) & ~immer::detail::rbts::mask<BL>
+                          : std::size_t{};
+            if (tree_size - tail_off != tail_count) {
+                throw tail_size_corrupted_exception{
+                    info.tail, tree_size - tail_off, tail_count};
+            }
+        }
+
         auto impl = rbtree{tree_size,
                            shift,
                            std::move(root).release(),
@@ -165,6 +202,24 @@ public:
             get_node_size(info.root) + get_node_size(info.tail);
         const auto depth = get_node_depth(info.root);
         const auto shift = get_shift_for_depth(B, BL, depth);
+
+        // Same tail check as load_vector. A relaxed root carries its own size
+        // in the relaxed node, so the tail offset comes from there; a strict
+        // root derives it from tree_size and has the same corruption as a
+        // regular vector.
+        {
+            const auto tail_count = get_node_size(info.tail);
+            const auto tail_off =
+                root.get()->relaxed()
+                    ? get_node_size(info.root)
+                    : (tree_size
+                           ? (tree_size - 1) & ~immer::detail::rbts::mask<BL>
+                           : std::size_t{});
+            if (tree_size - tail_off != tail_count) {
+                throw tail_size_corrupted_exception{
+                    info.tail, tree_size - tail_off, tail_count};
+            }
+        }
 
         auto impl = rrbtree{tree_size,
                             shift,

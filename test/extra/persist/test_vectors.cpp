@@ -722,6 +722,19 @@ TEST_CASE("Test modifying vector nodes")
                           immer::persist::rbts::vector_corrupted_exception);
     }
 
+    SECTION("Tail size disagrees with tree size")
+    {
+        // Shrink an interior leaf so the inner tree holds 5 elements, not a
+        // multiple of the branching factor. The tail offset the tree derives
+        // from the total size then points past the real one-element tail.
+        auto& item = data["value0"]["leaves"][3];
+        REQUIRE(item[0] == 4);
+        item[1] = {4};
+        REQUIRE_THROWS_AS(
+            load_vec(data.dump(), 0),
+            immer::persist::rbts::tail_size_corrupted_exception);
+    }
+
     SECTION("Mess with the tail")
     {
         auto& item = data["value0"]["leaves"][0];
