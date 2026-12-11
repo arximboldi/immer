@@ -30,6 +30,34 @@ public:
     }
 };
 
+class child_node_too_small_exception : public pool_exception
+{
+public:
+    explicit child_node_too_small_exception(node_id id)
+        : pool_exception{fmt::format(
+              "Loaded container is corrupted. Child node ID {} has fewer than "
+              "2 values and no children",
+              id)}
+    {
+    }
+};
+
+class nodemap_datamap_overlap_exception : public pool_exception
+{
+public:
+    nodemap_datamap_overlap_exception(node_id id,
+                                      std::uint64_t nodemap,
+                                      std::uint64_t datamap)
+        : pool_exception{fmt::format(
+              "Loaded container is corrupted. Inner node ID {} has nodemap {} "
+              "and datamap {}, which have a common bit",
+              id,
+              nodemap,
+              datamap)}
+    {
+    }
+};
+
 class data_count_corrupted_exception : public pool_exception
 {
 public:
@@ -134,6 +162,12 @@ public:
             }
         }
 
+        // immer never puts a value and a child at the same index.
+        if (node_info.nodemap & node_info.datamap) {
+            throw nodemap_datamap_overlap_exception{
+                id, node_info.nodemap, node_info.datamap};
+        }
+
         const auto node_values = get_values(node_info.values.data);
 
         auto values = values_t{};
@@ -194,6 +228,16 @@ public:
     {
         if (id.value >= pool_.size()) {
             throw invalid_node_id{id};
+        }
+
+        // A child node holds at least 2 values or 1 child: immer never makes
+        // a smaller child, and erase() relies on it. On a collision node with
+        // 1 value, erase() reads past the end of the node. The loader does not
+        // load the children of a collision node.
+        const auto& info = pool_[id.value];
+        if (info.values.data.size() < 2 &&
+            (info.collisions || info.children.empty())) {
+            throw child_node_too_small_exception{id};
         }
 
         if (pool_[id.value].collisions) {
