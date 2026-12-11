@@ -785,6 +785,72 @@ TEST_CASE("Test modifying vector nodes")
     }
 }
 
+TEST_CASE("Test modifying vector nodes with non-trivial values")
+{
+    // The pool of "Test modifying vector nodes", with strings as values. A
+    // string has a non-trivial destructor, so ASan and valgrind report a
+    // destructor call on a slot that the loader did not construct.
+    const auto str = [](char c) { return std::string(32, c); };
+
+    json_t data;
+    data["value0"]["B"]      = 5;
+    data["value0"]["BL"]     = 1;
+    data["value0"]["leaves"] = {
+        {1, {str('g')}},
+        {2, {str('a'), str('b')}},
+        {3, {str('c'), str('d')}},
+        {4, {str('e'), str('f')}},
+    };
+    data["value0"]["inners"] = {
+        {
+            0,
+            {
+                {"children", {2, 3, 4}},
+                {"relaxed", false},
+            },
+        },
+    };
+    data["value0"]["vectors"] = {
+        {
+            {"root", 0},
+            {"tail", 1},
+        },
+    };
+
+    const auto load = [&data] {
+        const auto pool =
+            test::from_json<immer::persist::rbts::input_pool<std::string>>(
+                data.dump());
+        auto loader = immer::persist::rbts::make_loader_for(
+            test::vector_one<std::string>{}, pool);
+        return loader.load(container_id{0});
+    };
+
+    SECTION("Loads correctly")
+    {
+        const auto vec = test::vector_one<std::string>{str('a'),
+                                                       str('b'),
+                                                       str('c'),
+                                                       str('d'),
+                                                       str('e'),
+                                                       str('f'),
+                                                       str('g')};
+        REQUIRE(load() == vec);
+    }
+
+    SECTION("A leaf with too few elements")
+    {
+        // The inner node holds 5 elements and the tail leaf holds 1. From the
+        // total size of 6, the tree derives a tail of 2 elements. The rejected
+        // tree must not destroy the tail leaf with that count.
+        auto& item = data["value0"]["leaves"][2];
+        REQUIRE(item[0] == 3);
+        item[1] = {str('c')};
+        REQUIRE_THROWS_AS(load(),
+                          immer::persist::rbts::vector_corrupted_exception);
+    }
+}
+
 TEST_CASE("Test modifying flex vector nodes")
 {
     json_t data;
