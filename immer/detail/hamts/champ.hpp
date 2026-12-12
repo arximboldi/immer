@@ -1005,11 +1005,13 @@ struct champ
                     auto mutate        = node->can_mutate(e);
                     auto mutate_values = mutate && node->can_mutate_values(e);
                     auto hash2         = Hash{}(*val);
-                    auto child         = node_t::make_merged_e(
+                    // fn runs before *val moves: fn can throw.
+                    auto v     = Combine{}(std::forward<K>(k),
+                                       std::forward<Fn>(fn)(Default{}()));
+                    auto child = node_t::make_merged_e(
                         e,
                         shift + B,
-                        Combine{}(std::forward<K>(k),
-                                  std::forward<Fn>(fn)(Default{}())),
+                        std::move(v),
                         hash,
                         mutate_values ? std::move(*val) : *val,
                         hash2);

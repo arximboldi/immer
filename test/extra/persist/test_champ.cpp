@@ -1091,8 +1091,11 @@ TEST_CASE("Loading a champ node at an invalid depth is rejected")
         bottom.nodemap  = (bmp) 0xF0000000u; // popcount 4
         bottom.children = immer::vector<node_id>(4, node_id{max_depth + 1});
 
+        // A child node holds at least 2 values.
         auto col       = inl{};
         col.collisions = true;
+        col.values =
+            immer::persist::detail::values_load<T>{immer::array<T>{"a", "b"}};
 
         nodes = std::move(nodes).push_back(bottom).push_back(col);
         REQUIRE_THROWS_AS(load(nodes),
