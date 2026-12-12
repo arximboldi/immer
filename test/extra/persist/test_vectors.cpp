@@ -1010,6 +1010,15 @@ TEST_CASE("Test more inner nodes")
             item[1]["children"] = {2, 560, 35};
             REQUIRE(load_vec(data.dump(), 0) == gen(example_vector{}, 67));
         }
+        SECTION("Deeper empty node first")
+        {
+            // The loader ignores node #561, so it must not set the depth.
+            data["value0"]["inners"].push_back(
+                {561, {{"children", {560}}, {"relaxed", false}}});
+            item[1]["children"] = {561, 2, 35};
+            REQUIRE(load_vec(data.dump(), 0) == gen(example_vector{}, 67));
+            REQUIRE(load_flex_vec(data.dump(), 0) == gen(example_vector{}, 67));
+        }
 
         /**
          * NOTE: These two tests do not work as long as there is a bug in "Test
