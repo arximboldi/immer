@@ -1005,11 +1005,65 @@ TEST_CASE("Loading a champ node at an invalid depth is rejected")
         auto col       = inl{};
         col.collisions = true;
         auto arr       = immer::array<T>{};
-        for (int i = 0; i < 4; ++i)
-            arr = std::move(arr).push_back(std::string(16, 'a' + i));
+        // Pick values whose hash selects child 0 at depth 0, so that the
+        // lookup after the load descends into the collision node. Values that
+        // land elsewhere are rejected by the hash check before that.
+        for (int i = 0; arr.size() < 4; ++i) {
+            const auto s     = std::to_string(i) + std::string(16, 'x');
+            const auto index =
+                std::hash<T>{}(s) & immer::detail::hamts::mask<std::size_t, B>;
+            if (index == 0) {
+                arr = std::move(arr).push_back(s);
+            }
+        }
         col.values = immer::persist::detail::values_load<T>{arr};
         nodes      = std::move(nodes).push_back(col);
 
+        REQUIRE_THROWS_AS(load(nodes),
+                          immer::persist::champ::invalid_node_depth_exception);
+    }
+
+    SECTION("Node is its own child")
+    {
+        auto self     = inl{};
+        self.nodemap  = 1; // one child, bit 0
+        self.children = immer::vector<node_id>{}.push_back(node_id{0});
+        REQUIRE_THROWS_AS(
+            load(immer::persist::champ::nodes_load<T, B>{}.push_back(self)),
+            immer::persist::champ::invalid_node_depth_exception);
+    }
+
+    SECTION("Node reached at two depths")
+    {
+        // The root has the children X (ID 2) and A (ID 1), and A has the child
+        // X. The subtree of X is valid at depth 1. At depth 2 the same subtree
+        // puts an inner node at depth max_depth.
+        auto root     = inl{};
+        root.nodemap  = 0b11;
+        root.children = immer::vector<node_id>{node_id{2}, node_id{1}};
+
+        auto a     = inl{};
+        a.nodemap  = 1;
+        a.children = immer::vector<node_id>{node_id{2}};
+
+        auto nodes =
+            immer::persist::champ::nodes_load<T, B>{}.push_back(root).push_back(
+                a);
+        for (std::size_t id = 2; id < max_depth; ++id) {
+            auto n     = inl{};
+            n.nodemap  = 1;
+            n.children = immer::vector<node_id>{node_id{id + 1}};
+            nodes      = std::move(nodes).push_back(n);
+        }
+
+        auto bottom     = inl{};
+        bottom.nodemap  = (bmp) 0xF0000000u; // popcount 4
+        bottom.children = immer::vector<node_id>(4, node_id{max_depth + 1});
+
+        auto col       = inl{};
+        col.collisions = true;
+
+        nodes = std::move(nodes).push_back(bottom).push_back(col);
         REQUIRE_THROWS_AS(load(nodes),
                           immer::persist::champ::invalid_node_depth_exception);
     }

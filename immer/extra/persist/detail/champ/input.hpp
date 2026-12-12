@@ -133,6 +133,12 @@ public:
         }
 
         if (auto* p = inners_.find(id)) {
+            // The cached subtree was validated at the depth of the first
+            // reference. Reaching the same node at another depth would put
+            // its nodes at the wrong level.
+            if (*inner_depths_.find(id) != depth) {
+                throw invalid_node_depth_exception{id, depth, max_depth};
+            }
             return *p;
         }
 
@@ -221,6 +227,7 @@ public:
         }
 
         inners_ = std::move(inners_).set(id, std::make_pair(inner, values));
+        inner_depths_ = std::move(inner_depths_).set(id, depth);
         return {std::move(inner), std::move(values)};
     }
 
@@ -231,12 +238,7 @@ public:
             throw invalid_node_id{id};
         }
 
-        const bool is_collision = pool_[id.value].collisions;
-        if (is_collision ? (depth != max_depth) : (depth >= max_depth)) {
-            throw invalid_node_depth_exception{id, depth, max_depth};
-        }
-
-        if (is_collision) {
+        if (pool_[id.value].collisions) {
             return load_collision(id, depth);
         } else {
             return load_inner(id, depth);
@@ -286,6 +288,7 @@ private:
     const TransformF transform_{};
     immer::map<node_id, std::pair<node_ptr, values_t>> collisions_;
     immer::map<node_id, std::pair<node_ptr, values_t>> inners_;
+    immer::map<node_id, immer::detail::hamts::count_t> inner_depths_;
 };
 
 } // namespace immer::persist::champ
