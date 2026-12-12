@@ -1019,26 +1019,19 @@ TEST_CASE("Test more inner nodes")
             REQUIRE(load_vec(data.dump(), 0) == gen(example_vector{}, 67));
             REQUIRE(load_flex_vec(data.dump(), 0) == gen(example_vector{}, 67));
         }
-
-        /**
-         * NOTE: These two tests do not work as long as there is a bug in "Test
-         * flex vector with a weird shape strict".
-         */
-        // SECTION("Empty first")
-        // {
-        //     FAIL("Fix this test");
-        //     item[1]["children"] = {560, 35};
-        //     REQUIRE_NOTHROW(load_vec(data.dump(), 0));
-        //     REQUIRE(1 == 2);
-        //     // REQUIRE(load_vec(data.dump(), 0) == example_vector{64, 65,
-        //     66});
-        // }
-        // SECTION("Empty last")
-        // {
-        //     FAIL("Fix this test");
-        //     item[1]["children"] = {35, 560};
-        //     REQUIRE(load_vec(data.dump(), 0) == example_vector{64, 65, 66});
-        // }
+        SECTION("Empty first")
+        {
+            // Without the empty node, the root has only 1 child.
+            item[1]["children"] = {560, 35};
+            REQUIRE_THROWS_AS(load_vec(data.dump(), 0),
+                              immer::persist::rbts::vector_shape_exception);
+        }
+        SECTION("Empty last")
+        {
+            item[1]["children"] = {35, 560};
+            REQUIRE_THROWS_AS(load_vec(data.dump(), 0),
+                              immer::persist::rbts::vector_shape_exception);
+        }
     }
     SECTION("Mix leaves and inners as children")
     {
@@ -1170,7 +1163,7 @@ TEST_CASE("Test flex vector with a weird shape relaxed")
     REQUIRE(loaded == expected);
 }
 
-TEST_CASE("Test flex vector with a weird shape strict", "[.broken]")
+TEST_CASE("Test flex vector with a weird shape strict")
 {
     json_t data;
     data["value0"]["B"]      = 5;
@@ -1187,23 +1180,120 @@ TEST_CASE("Test flex vector with a weird shape strict", "[.broken]")
         {{"root", 0}, {"tail", 1}},
     };
 
-    const auto loaded = load_flex_vec(data.dump(), 0);
-    // {
-    //     auto pool        =
-    //     immer::persist::rbts::make_output_pool_for(loaded); auto vector_id =
-    //     immer::persist::node_id{}; std::tie(pool, vector_id) =
-    //         immer::persist::rbts::add_to_pool(loaded, pool);
-    // }
+    // The strict root is above the leaf level and has only 1 child.
+    REQUIRE_THROWS_AS(load_vec(data.dump(), 0),
+                      immer::persist::rbts::vector_shape_exception);
+    REQUIRE_THROWS_AS(load_flex_vec(data.dump(), 0),
+                      immer::persist::rbts::vector_shape_exception);
+}
 
-    const auto expected = example_vector{64, 65, 66};
+TEST_CASE("Test flex vector with a weird shape relaxed over strict")
+{
+    // The strict node #35 has only 1 child: it is taller than its 2 elements
+    // need. As the last child of a relaxed node, that is allowed.
+    json_t data;
+    data["value0"]["B"]      = 5;
+    data["value0"]["BL"]     = 1;
+    data["value0"]["leaves"] = {
+        {1, {66}},
+        {36, {64, 65}},
+    };
+    data["value0"]["inners"] = {
+        {0, {{"children", {35}}, {"relaxed", true}}},
+        {35, {{"children", {37}}, {"relaxed", false}}},
+        {37, {{"children", {36}}, {"relaxed", false}}},
+    };
+    data["value0"]["vectors"] = {
+        {{"root", 0}, {"tail", 1}},
+    };
 
-    // Test iteration over the loaded vector
+    const auto loaded   = load_flex_vec(data.dump(), 0);
+    const auto expected = example_flex_vector{64, 65, 66};
+    REQUIRE(loaded == expected);
+    REQUIRE(expected == loaded);
+}
+
+TEST_CASE("Test flex vector with a strict child that is not full")
+{
+    // The strict node #35 is not full, but it is not the last child of the
+    // relaxed root.
+    json_t data;
+    data["value0"]["B"]      = 5;
+    data["value0"]["BL"]     = 1;
+    data["value0"]["leaves"] = {
+        {1, {69}},
+        {36, {64, 65}},
+        {40, {67, 68}},
+    };
+    data["value0"]["inners"] = {
+        {0, {{"children", {35, 38}}, {"relaxed", true}}},
+        {35, {{"children", {37}}, {"relaxed", false}}},
+        {37, {{"children", {36}}, {"relaxed", false}}},
+        {38, {{"children", {39}}, {"relaxed", false}}},
+        {39, {{"children", {40}}, {"relaxed", false}}},
+    };
+    data["value0"]["vectors"] = {
+        {{"root", 0}, {"tail", 1}},
+    };
+
+    REQUIRE_THROWS_AS(load_flex_vec(data.dump(), 0),
+                      immer::persist::rbts::vector_shape_exception);
+}
+
+TEST_CASE("Test flex vector shapes that immer never makes")
+{
+    json_t data;
+    data["value0"]["B"]       = 5;
+    data["value0"]["BL"]      = 1;
+    data["value0"]["vectors"] = {
+        {{"root", 0}, {"tail", 1}},
+    };
+
+    SECTION("Strict node that is not full, not on the right edge")
     {
-        const auto rebuilt = example_vector{loaded.begin(), loaded.end()};
-        REQUIRE(rebuilt == expected);
+        // #35 is the last child of #34, but #34 is not the last child of the
+        // root.
+        data["value0"]["leaves"] = {
+            {1, {70}},
+            {36, {64, 65}},
+            {37, {66, 67}},
+            {41, {68, 69}},
+        };
+        data["value0"]["inners"] = {
+            {0, {{"children", {34, 39}}, {"relaxed", true}}},
+            {34, {{"children", {35}}, {"relaxed", true}}},
+            {35, {{"children", {36, 37}}, {"relaxed", false}}},
+            {39, {{"children", {40}}, {"relaxed", false}}},
+            {40, {{"children", {41}}, {"relaxed", false}}},
+        };
+    }
+    SECTION("Strict node with a leaf that is not full")
+    {
+        data["value0"]["leaves"] = {
+            {1, {67, 68}},
+            {36, {64, 65}},
+            {40, {66}},
+        };
+        data["value0"]["inners"] = {
+            {0, {{"children", {35}}, {"relaxed", true}}},
+            {35, {{"children", {36, 40}}, {"relaxed", false}}},
+        };
+    }
+    SECTION("Empty tail")
+    {
+        data["value0"]["leaves"] = {
+            {1, json_t::array()},
+            {36, {64, 65}},
+            {40, {66, 67}},
+        };
+        data["value0"]["inners"] = {
+            {0, {{"children", {35}}, {"relaxed", true}}},
+            {35, {{"children", {36, 40}}, {"relaxed", false}}},
+        };
     }
 
-    REQUIRE(loaded == expected);
+    REQUIRE_THROWS_AS(load_flex_vec(data.dump(), 0),
+                      immer::persist::rbts::vector_shape_exception);
 }
 
 TEST_CASE("Flex vector converted from strict")
