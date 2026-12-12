@@ -9,6 +9,7 @@
 #include <boost/range/adaptor/indexed.hpp>
 #include <immer/set.hpp>
 #include <immer/vector.hpp>
+#include <limits>
 #include <optional>
 
 namespace immer::persist::rbts {
@@ -43,6 +44,16 @@ public:
     node_id id;
     std::size_t expected_count;
     std::size_t real_count;
+};
+
+class vector_shape_exception : public pool_exception
+{
+public:
+    vector_shape_exception(node_id id, const char* problem)
+        : pool_exception{fmt::format(
+              "Loaded vector is corrupted. Node ID {} {}", id, problem)}
+    {
+    }
 };
 
 class relaxed_node_not_allowed_exception : public pool_exception
@@ -108,6 +119,8 @@ public:
     using node_ptr    = immer::persist::detail::node_ptr<node_t>;
     using nodes_set_t = immer::set<node_id>;
 
+    static constexpr auto size_bits = std::numeric_limits<std::size_t>::digits;
+
     explicit loader(Pool pool)
         : pool_{std::move(pool)}
     {
@@ -144,6 +157,7 @@ public:
                            std::move(tail).release()};
 
         verify_tree(impl);
+        verify_shape(impl, info);
         return impl;
     }
 
@@ -172,6 +186,7 @@ public:
                             std::move(tail).release()};
 
         verify_tree(impl);
+        verify_shape(impl, info);
 
         return impl;
     }
@@ -504,6 +519,77 @@ private:
                             *id, expected_count, real_count};
                     }
                 }));
+    }
+
+    /**
+     * Rejects the shapes of strict nodes and tails that immer never makes. On
+     * these shapes, operator== can read memory that holds no element or child,
+     * and push_back can fail an assertion.
+     */
+    template <class Tree>
+    void verify_shape(const Tree& impl, const rbts_info& info)
+    {
+        if (impl.tail_offset() == 0) {
+            return;
+        }
+        if (impl.tail_size() == 0) {
+            throw vector_shape_exception{
+                info.tail, "is an empty tail, but the tree is not empty"};
+        }
+        // A strict root is at the lowest height that holds its elements.
+        if (!impl.root->relaxed() && impl.shift > BL &&
+            (impl.shift >= size_bits ||
+             impl.tail_offset() <= (std::size_t{1} << impl.shift))) {
+            throw vector_shape_exception{
+                info.root,
+                "is a strict root above the leaf level with only 1 child"};
+        }
+        verify_strict_nodes(impl.root, impl.shift, impl.tail_offset(), true);
+    }
+
+    /**
+     * A strict node must have the shape that push_back builds: all of its
+     * leaves are full, and the node is full unless it is on the right edge of
+     * the tree. verify_tree checked the counts of the nodes below a strict
+     * node, so the check of the highest strict node covers them.
+     */
+    void verify_strict_nodes(node_t* node,
+                             immer::detail::rbts::shift_t shift,
+                             std::size_t size,
+                             bool on_right_edge)
+    {
+        if (auto* r = node->relaxed()) {
+            if (shift == BL) {
+                return;
+            }
+            auto before = std::size_t{};
+            for (auto i = immer::detail::rbts::count_t{}; i < r->d.count; ++i) {
+                verify_strict_nodes(node->inner()[i],
+                                    shift - B,
+                                    r->d.sizes[i] - before,
+                                    on_right_edge && i + 1 == r->d.count);
+                before = r->d.sizes[i];
+            }
+            return;
+        }
+
+        const auto* id = loaded_inners_.find(node);
+        if (!id) {
+            throw std::logic_error{
+                "Inner node of a freshly loaded vector is unknown"};
+        }
+        const auto full =
+            shift + B < size_bits && size == (std::size_t{1} << (shift + B));
+        if (!full && !on_right_edge) {
+            throw vector_shape_exception{
+                *id,
+                "is strict and not full, but it is not on the right edge of "
+                "the tree"};
+        }
+        if (size % immer::detail::rbts::branches<BL> != 0) {
+            throw vector_shape_exception{
+                *id, "is strict and has a leaf that is not full"};
+        }
     }
 
     void validate_bits_params() const
