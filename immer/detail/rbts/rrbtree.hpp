@@ -349,10 +349,9 @@ struct rrbtree
                    ? make_leaf_sub_pos(tail, tail_size())
                          .visit(equals_visitor{}, other.tail)
                : tail_off > tail_off_other
-                   ? std::equal(tail->leaf(),
-                                tail->leaf() + (size - tail_off),
-                                other.tail->leaf() +
-                                    (tail_off - tail_off_other))
+                   ? std::equal(other.tail->leaf(),
+                                other.tail->leaf() + (size - tail_off_other),
+                                iter_t{*this} + tail_off_other)
                    /* otherwise */
                    : std::equal(tail->leaf(),
                                 tail->leaf() + (size - tail_off),
