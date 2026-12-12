@@ -120,6 +120,9 @@ public:
     using nodes_set_t = immer::set<node_id>;
 
     static constexpr auto size_bits = std::numeric_limits<std::size_t>::digits;
+    // The depth of the deepest tree whose shift is smaller than the number
+    // of bits in size_t.
+    static constexpr auto max_depth = 1 + (size_bits - 1 - BL) / B;
 
     explicit loader(Pool pool)
         : pool_{std::move(pool)}
@@ -148,14 +151,18 @@ public:
 
         const auto tree_size =
             get_node_size(info.root) + get_node_size(info.tail);
-        const auto depth = get_node_depth(info.root);
-        const auto shift = get_shift_for_depth(B, BL, depth);
+        const auto shift = get_root_shift(info.root);
 
         auto impl = rbtree{tree_size,
                            shift,
                            std::move(root).release(),
                            std::move(tail).release()};
 
+        // impl must not hold the last reference to its nodes here: if
+        // verification throws, ~rbtree() runs dec_visitor along the
+        // rejected shape. inners_ and leaves_ keep every node alive, so
+        // dec_visitor stops at the root and the tail, and the node_ptr
+        // deleters later free the nodes with their real counts.
         verify_tree(impl);
         verify_shape(impl, info);
         return impl;
@@ -177,14 +184,18 @@ public:
 
         const auto tree_size =
             get_node_size(info.root) + get_node_size(info.tail);
-        const auto depth = get_node_depth(info.root);
-        const auto shift = get_shift_for_depth(B, BL, depth);
+        const auto shift = get_root_shift(info.root);
 
         auto impl = rrbtree{tree_size,
                             shift,
                             std::move(root).release(),
                             std::move(tail).release()};
 
+        // impl must not hold the last reference to its nodes here: if
+        // verification throws, ~rrbtree() runs dec_visitor along the
+        // rejected shape. inners_ and leaves_ keep every node alive, so
+        // dec_visitor stops at the root and the tail, and the node_ptr
+        // deleters later free the nodes with their real counts.
         verify_tree(impl);
         verify_shape(impl, info);
 
@@ -211,11 +222,7 @@ private:
 
         if constexpr (std::is_same_v<TransformF, boost::hana::id_t>) {
             auto leaf =
-                node_ptr{n ? node_t::make_leaf_n(n) : rbtree::empty_tail(),
-                         [n](auto* ptr) { node_t::delete_leaf(ptr, n); }};
-            immer::detail::uninitialized_copy(node_info->data.begin(),
-                                              node_info->data.end(),
-                                              leaf.get()->leaf());
+                make_leaf(node_info->data.begin(), node_info->data.end(), n);
             leaves_        = std::move(leaves_).set(id, leaf);
             loaded_leaves_ = std::move(loaded_leaves_).set(leaf.get(), id);
             return leaf;
@@ -224,15 +231,30 @@ private:
             for (const auto& item : node_info->data) {
                 values.push_back(transform_(item));
             }
-            auto leaf =
-                node_ptr{n ? node_t::make_leaf_n(n) : rbtree::empty_tail(),
-                         [n](auto* ptr) { node_t::delete_leaf(ptr, n); }};
-            immer::detail::uninitialized_copy(
-                values.begin(), values.end(), leaf.get()->leaf());
+            auto leaf      = make_leaf(values.begin(), values.end(), n);
             leaves_        = std::move(leaves_).set(id, leaf);
             loaded_leaves_ = std::move(loaded_leaves_).set(leaf.get(), id);
             return leaf;
         }
+    }
+
+    template <class Iter>
+    static node_ptr make_leaf(Iter first, Iter last, std::size_t n)
+    {
+        if (!n) {
+            return node_ptr{rbtree::empty_tail(),
+                            [](auto* ptr) { node_t::delete_leaf(ptr, 0); }};
+        }
+        // The deleter of node_ptr destroys n values, so node_ptr takes the
+        // leaf only after all n values are copied.
+        auto* leaf = node_t::make_leaf_n(n);
+        try {
+            immer::detail::uninitialized_copy(first, last, leaf->leaf());
+        } catch (...) {
+            node_t::heap::deallocate(node_t::sizeof_leaf_n(n), leaf);
+            throw;
+        }
+        return node_ptr{leaf, [n](auto* ptr) { node_t::delete_leaf(ptr, n); }};
     }
 
     node_ptr
@@ -242,8 +264,10 @@ private:
             throw pool_has_cycles{id};
         }
 
-        if (auto* p = inners_.find(id)) {
-            return *p;
+        // get_node_size can return the size of a subtree from its cache, so
+        // this recursion needs its own limit.
+        if (loading_nodes.size() >= max_depth) {
+            throw vector_shape_exception{id, "is too deep"};
         }
 
         auto* node_info = pool_.inners.find(id);
@@ -270,6 +294,12 @@ private:
 
         if (is_relaxed && !relaxed_allowed) {
             throw relaxed_node_not_allowed_exception{id};
+        }
+
+        // After the relaxed check: a cached node can come from a relaxed
+        // parent, and this parent can be strict.
+        if (auto* p = inners_.find(id)) {
+            return *p;
         }
 
         /**
@@ -372,6 +402,10 @@ private:
                 return p->data.size();
             }
             if (auto* p = pool_.inners.find(id)) {
+                // A long chain of nodes would use all of the stack.
+                if (loading_nodes.size() >= max_depth) {
+                    throw vector_shape_exception{id, "is too deep"};
+                }
                 auto result   = std::size_t{};
                 loading_nodes = std::move(loading_nodes).insert(id);
                 for (const auto& child_id : p->children) {
@@ -411,6 +445,21 @@ private:
         }();
         depths_ = std::move(depths_).set(id, depth);
         return depth;
+    }
+
+    immer::detail::rbts::shift_t get_root_shift(node_id root)
+    {
+        const auto depth = get_node_depth(root);
+        // load_inner found the root among the inner nodes. Depth 0 means that
+        // the root ID is also a leaf ID, and get_node_depth read the leaf.
+        if (depth == 0) {
+            throw vector_shape_exception{root,
+                                         "is both a leaf and an inner node"};
+        }
+        if (depth > max_depth) {
+            throw vector_shape_exception{root, "is too deep"};
+        }
+        return get_shift_for_depth(B, BL, depth);
     }
 
     std::vector<node_ptr>
