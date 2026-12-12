@@ -383,10 +383,13 @@ private:
                 return 0;
             }
             if (auto* p = pool_.inners.find(id)) {
-                if (p->children.empty()) {
+                // The same children as the loaded node: without the empty
+                // ones.
+                const auto children = get_node_children(*p);
+                if (children.empty()) {
                     return 1;
                 } else {
-                    return 1 + get_node_depth(p->children.front());
+                    return 1 + get_node_depth(children.front());
                 }
             }
             throw invalid_node_id{id};
