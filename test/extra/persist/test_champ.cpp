@@ -805,6 +805,24 @@ TEST_CASE("Test modifying nodes with collisions")
             load_set(set_id),
             immer::persist::champ::nodemap_datamap_overlap_exception);
     }
+    SECTION("A duplicate value")
+    {
+        auto& node = data["value0"][0];
+        REQUIRE(node["values"][9] == "4");
+        node["values"][9] = "8";
+        REQUIRE_THROWS_AS(
+            load_set(set_id),
+            immer::persist::champ::hash_validation_failed_exception);
+    }
+    SECTION("A node at two places")
+    {
+        auto& node = data["value0"][0];
+        REQUIRE(node["children"] == json_t::array({1, 2, 3, 4, 5, 6}));
+        node["children"] = {1, 1, 3, 4, 5, 6};
+        REQUIRE_THROWS_AS(
+            load_set(set_id),
+            immer::persist::champ::hash_validation_failed_exception);
+    }
 }
 
 namespace {
@@ -1100,5 +1118,38 @@ TEST_CASE("Loading a champ node at an invalid depth is rejected")
         nodes = std::move(nodes).push_back(bottom).push_back(col);
         REQUIRE_THROWS_AS(load(nodes),
                           immer::persist::champ::invalid_node_depth_exception);
+    }
+}
+
+TEST_CASE("Champ: a value copy throws while loading")
+{
+    using Container = immer::set<copy_throws, copy_throws_hash>;
+    const auto set  = [] {
+        auto result = Container{};
+        for (int i = 0; i < 40; ++i) {
+            const auto value = std::string(32, 'x') + std::to_string(i);
+            result = std::move(result).insert(copy_throws{value + "a"});
+            // A collision with the value above.
+            if (i % 4 == 0) {
+                result = std::move(result).insert(copy_throws{value + "b"});
+            }
+        }
+        return result;
+    }();
+    const auto [out_pool, set_id] = immer::persist::champ::add_to_pool(set, {});
+    const auto in_pool            = to_input_pool(out_pool);
+
+    // Each pass throws at a later copy, until the load succeeds.
+    for (auto copies = 1;; ++copies) {
+        auto loader = immer::persist::champ::container_loader{in_pool};
+        copy_throws::copies_left = copies;
+        try {
+            const auto loaded        = loader.load(set_id);
+            copy_throws::copies_left = 0;
+            REQUIRE(copies > 1);
+            REQUIRE(loaded == set);
+            break;
+        } catch (const copy_error&) {
+        }
     }
 }

@@ -1362,6 +1362,99 @@ TEST_CASE("Test flex vector shapes that immer never makes")
                       immer::persist::rbts::vector_shape_exception);
 }
 
+TEST_CASE("Test vector pools that immer never saves")
+{
+    json_t data;
+    data["value0"]["B"]      = 5;
+    data["value0"]["BL"]     = 1;
+    data["value0"]["leaves"] = {
+        {1, {66}},
+        {36, {64, 65}},
+    };
+    data["value0"]["vectors"] = {
+        {{"root", 0}, {"tail", 1}},
+    };
+
+    // A chain of relaxed inner nodes from the root to leaf #36.
+    const auto chain = [&data](int levels) {
+        auto inners = json_t::array();
+        for (auto i = 0; i < levels; ++i) {
+            const auto id    = i == 0 ? 0 : 100 + i;
+            const auto child = i + 1 == levels ? 36 : 101 + i;
+            inners.push_back({id, {{"children", {child}}, {"relaxed", true}}});
+        }
+        data["value0"]["inners"] = inners;
+    };
+
+    SECTION("A relaxed node in the cache, under a strict parent")
+    {
+        // #37 loads first under the relaxed #34. The strict #35 then finds it
+        // in the cache.
+        data["value0"]["inners"] = {
+            {0, {{"children", {34, 35}}, {"relaxed", true}}},
+            {34, {{"children", {37}}, {"relaxed", true}}},
+            {35, {{"children", {37}}, {"relaxed", false}}},
+            {37, {{"children", {36}}, {"relaxed", true}}},
+        };
+        REQUIRE_THROWS_AS(
+            load_flex_vec(data.dump(), 0),
+            immer::persist::rbts::relaxed_node_not_allowed_exception);
+    }
+    SECTION("A root ID that is also a leaf ID")
+    {
+        data["value0"]["inners"] = {
+            {0, {{"children", {36}}, {"relaxed", false}}},
+        };
+        REQUIRE(load_vec(data.dump(), 0) == test::example_vector{64, 65, 66});
+        data["value0"]["leaves"].push_back({0, {62, 63}});
+        REQUIRE_THROWS_AS(load_vec(data.dump(), 0),
+                          immer::persist::rbts::vector_shape_exception);
+    }
+    SECTION("A tree with a shift that does not fit in size_t")
+    {
+        // With B = 5 and BL = 1, the shift of 14 levels is 66.
+        chain(14);
+        REQUIRE_THROWS_AS(load_flex_vec(data.dump(), 0),
+                          immer::persist::rbts::vector_shape_exception);
+    }
+    SECTION("A long chain")
+    {
+        chain(20000);
+        REQUIRE_THROWS_AS(load_flex_vec(data.dump(), 0),
+                          immer::persist::rbts::vector_shape_exception);
+    }
+    SECTION("A long chain, with sizes from loads that failed")
+    {
+        // The root of vector k has 33 children, so its load fails. Before
+        // that, the load caches the sizes of 11 more nodes of the chain. The
+        // last vector has the top of the chain as its root.
+        constexpr auto levels = 20000;
+        chain(levels);
+        auto vectors = json_t::array();
+        for (auto k = 1; 11 * k < levels; ++k) {
+            const auto root     = 50000 + k;
+            const auto children = std::vector<int>(33, 100 + levels - 11 * k);
+            data["value0"]["inners"].push_back(
+                {root, {{"children", children}, {"relaxed", true}}});
+            vectors.push_back({{"root", root}, {"tail", 1}});
+        }
+        vectors.push_back({{"root", 0}, {"tail", 1}});
+        data["value0"]["vectors"] = vectors;
+
+        const auto pool =
+            test::from_json<immer::persist::rbts::input_pool<int>>(data.dump());
+        auto loader = immer::persist::rbts::make_loader_for(
+            test::example_flex_vector{}, pool);
+        const auto last = vectors.size() - 1;
+        for (auto k = std::size_t{}; k < last; ++k) {
+            REQUIRE_THROWS_AS(loader.load(container_id{k}),
+                              immer::persist::invalid_children_count);
+        }
+        REQUIRE_THROWS_AS(loader.load(container_id{last}),
+                          immer::persist::rbts::vector_shape_exception);
+    }
+}
+
 TEST_CASE("Flex vector converted from strict")
 {
     /**
@@ -1479,5 +1572,31 @@ TEST_CASE("Vector: converting loader can handle exceptions")
                                          TransformF>;
         auto loader = Loader{in_pool, transform};
         REQUIRE_THROWS_WITH(loader.load_vector(vec_id), "it's two much");
+    }
+}
+
+TEST_CASE("Vector: a value copy throws while loading")
+{
+    using test::copy_throws;
+    auto vec = test::flex_vector_one<copy_throws>{};
+    for (auto i = 0; i < 67; ++i) {
+        vec = std::move(vec).push_back(
+            copy_throws{std::string(32, 'x') + std::to_string(i)});
+    }
+    const auto [out_pool, vec_id] = add_to_pool(vec, {});
+    const auto in_pool            = to_input_pool(out_pool);
+
+    // Each pass throws at a later copy, until the load succeeds.
+    for (auto copies = 1;; ++copies) {
+        auto loader = immer::persist::rbts::make_loader_for(vec, in_pool);
+        copy_throws::copies_left = copies;
+        try {
+            const auto loaded        = loader.load(vec_id);
+            copy_throws::copies_left = 0;
+            REQUIRE(copies > 1);
+            REQUIRE(loaded == vec);
+            break;
+        } catch (const test::copy_error&) {
+        }
     }
 }

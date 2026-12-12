@@ -5,6 +5,7 @@
 #include "pool.hpp"
 
 #include <optional>
+#include <unordered_set>
 
 namespace immer::persist::champ {
 
@@ -121,23 +122,35 @@ public:
 
         // Validate the loaded champ by ensuring that all elements can be
         // found. This verifies the hash function is the same as used while
-        // saving it.
-        for (const auto& items : values) {
-            for (const auto& item : items) {
+        // saving it. The search must find the element itself: another element
+        // that the search finds is equal to it, and immer never keeps two
+        // equal elements.
+        //
+        // immer never puts one node at two places in a champ. The search finds
+        // the same element at both places, so the check also looks for a
+        // chunk of elements that it sees twice.
+        auto chunks = std::unordered_set<const value_t*>{};
+        impl.for_each_chunk([&impl, &chunks](const value_t* first,
+                                             const value_t* last) {
+            if (!chunks.insert(first).second) {
+                throw hash_validation_failed_exception{
+                    "Found a node at two places"};
+            }
+            for (; first != last; ++first) {
                 const auto* p = impl.template get<
                     project_value_ptr,
-                    immer::detail::constantly<const value_t*, nullptr>>(item);
+                    immer::detail::constantly<const value_t*, nullptr>>(*first);
                 if (!p) {
                     throw hash_validation_failed_exception{
                         "Couldn't find an element"};
                 }
-                if (!(*p == item)) {
+                if (p != first) {
                     throw hash_validation_failed_exception{
-                        "Found element is not equal to the one we were looking "
-                        "for"};
+                        "Found another element equal to the one we were "
+                        "looking for"};
                 }
             }
-        }
+        });
 
         // XXX This ctor is not public in immer.
         return impl;
