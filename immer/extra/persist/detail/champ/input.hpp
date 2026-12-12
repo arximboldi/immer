@@ -49,6 +49,23 @@ public:
     }
 };
 
+class invalid_node_depth_exception : public pool_exception
+{
+public:
+    invalid_node_depth_exception(node_id id,
+                                 std::size_t depth,
+                                 std::size_t max_depth)
+        : pool_exception{fmt::format(
+              "Loaded container is corrupted. Node ID {} is placed at depth {} "
+              "which is invalid for its kind (a collision node is only valid "
+              "at depth {}, an inner node only above it)",
+              id,
+              depth,
+              max_depth)}
+    {
+    }
+};
+
 template <class T,
           typename Hash,
           typename Equal,
@@ -64,6 +81,9 @@ public:
     using node_t   = typename champ_t::node_t;
     using node_ptr = immer::persist::detail::node_ptr<node_t>;
 
+    static constexpr auto max_depth =
+        immer::detail::hamts::max_depth<typename node_t::hash_t, B>;
+
     using values_t = immer::flex_vector<immer::array<T>>;
 
     explicit nodes_loader(NodesLoad pool)
@@ -77,8 +97,13 @@ public:
     {
     }
 
-    std::pair<node_ptr, values_t> load_collision(node_id id)
+    std::pair<node_ptr, values_t>
+    load_collision(node_id id, immer::detail::hamts::count_t depth)
     {
+        if (depth != max_depth) {
+            throw invalid_node_depth_exception{id, depth, max_depth};
+        }
+
         if (auto* p = collisions_.find(id)) {
             return *p;
         }
@@ -100,9 +125,20 @@ public:
         return result;
     }
 
-    std::pair<node_ptr, values_t> load_inner(node_id id)
+    std::pair<node_ptr, values_t>
+    load_inner(node_id id, immer::detail::hamts::count_t depth)
     {
+        if (depth >= max_depth) {
+            throw invalid_node_depth_exception{id, depth, max_depth};
+        }
+
         if (auto* p = inners_.find(id)) {
+            // The cached subtree was validated at the depth of the first
+            // reference. Reaching the same node at another depth would put
+            // its nodes at the wrong level.
+            if (*inner_depths_.find(id) != depth) {
+                throw invalid_node_depth_exception{id, depth, max_depth};
+            }
             return *p;
         }
 
@@ -111,6 +147,10 @@ public:
         }
 
         const auto& node_info = pool_[id.value];
+
+        if (node_info.collisions) {
+            throw invalid_node_depth_exception{id, depth, max_depth};
+        }
 
         const auto children_count = node_info.children.size();
         const auto values_count   = node_info.values.data.size();
@@ -139,9 +179,9 @@ public:
         auto values = values_t{};
 
         // Load children
-        const auto children = [&values, &node_info, this] {
+        const auto children = [&values, &node_info, depth, this] {
             auto [children_ptrs, children_values] =
-                load_children(node_info.children);
+                load_children(node_info.children, depth + 1);
 
             if (!children_values.empty()) {
                 values = std::move(values) + children_values;
@@ -187,29 +227,32 @@ public:
         }
 
         inners_ = std::move(inners_).set(id, std::make_pair(inner, values));
+        inner_depths_ = std::move(inner_depths_).set(id, depth);
         return {std::move(inner), std::move(values)};
     }
 
-    std::pair<node_ptr, values_t> load_some_node(node_id id)
+    std::pair<node_ptr, values_t>
+    load_some_node(node_id id, immer::detail::hamts::count_t depth)
     {
         if (id.value >= pool_.size()) {
             throw invalid_node_id{id};
         }
 
         if (pool_[id.value].collisions) {
-            return load_collision(id);
+            return load_collision(id, depth);
         } else {
-            return load_inner(id);
+            return load_inner(id, depth);
         }
     }
 
     std::pair<std::vector<node_ptr>, values_t>
-    load_children(const immer::vector<node_id>& children_ids)
+    load_children(const immer::vector<node_id>& children_ids,
+                  immer::detail::hamts::count_t depth)
     {
         auto children = std::vector<node_ptr>{};
         auto values   = values_t{};
         for (const auto& child_node_id : children_ids) {
-            auto [child, child_values] = load_some_node(child_node_id);
+            auto [child, child_values] = load_some_node(child_node_id, depth);
             if (!child) {
                 throw pool_exception{
                     fmt::format("Failed to load node ID {}", child_node_id)};
@@ -245,6 +288,7 @@ private:
     const TransformF transform_{};
     immer::map<node_id, std::pair<node_ptr, values_t>> collisions_;
     immer::map<node_id, std::pair<node_ptr, values_t>> inners_;
+    immer::map<node_id, immer::detail::hamts::count_t> inner_depths_;
 };
 
 } // namespace immer::persist::champ
