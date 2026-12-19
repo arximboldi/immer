@@ -251,6 +251,14 @@ private:
             throw invalid_node_id{id};
         }
 
+        // get_node_size and get_node_depth look the ID up in the leaves first,
+        // so an ID that names both kinds of node is read as a leaf there while
+        // it is loaded as an inner node here.
+        if (pool_.leaves.count(id)) {
+            throw vector_shape_exception{id,
+                                         "is both a leaf and an inner node"};
+        }
+
         const auto children_ids = get_node_children(*node_info);
 
         const auto n         = children_ids.size();

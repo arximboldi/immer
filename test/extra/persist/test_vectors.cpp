@@ -1362,6 +1362,33 @@ TEST_CASE("Test flex vector shapes that immer never makes")
                       immer::persist::rbts::vector_shape_exception);
 }
 
+TEST_CASE("Test node ID used for both a leaf and an inner node")
+{
+    // The root is always loaded as an inner node, while get_node_depth and
+    // get_node_size read ID 0 as a leaf, so the depth comes out as 0 and the
+    // shift underflows to endshift, one level below the leaves. The next
+    // push_back that grows the tree then puts the root under a node at the
+    // leaf level and reads it as a leaf.
+    json_t data;
+    data["value0"]["B"]      = 5;
+    data["value0"]["BL"]     = 1;
+    data["value0"]["leaves"] = {
+        {0, json_t::array()},
+        {1, {66}},
+    };
+    data["value0"]["inners"] = {
+        {0, {{"children", json_t::array()}, {"relaxed", false}}},
+    };
+    data["value0"]["vectors"] = {
+        {{"root", 0}, {"tail", 1}},
+    };
+
+    REQUIRE_THROWS_AS(load_vec(data.dump(), 0),
+                      immer::persist::rbts::vector_shape_exception);
+    REQUIRE_THROWS_AS(load_flex_vec(data.dump(), 0),
+                      immer::persist::rbts::vector_shape_exception);
+}
+
 TEST_CASE("Flex vector converted from strict")
 {
     /**
