@@ -1008,6 +1008,42 @@ TEST_CASE("Test modifying flex vector nodes")
     }
 }
 
+TEST_CASE("A relaxed node is not reused by a non-relaxed node")
+{
+    // Inner nodes 11 and 12 both have the relaxed node 10 as their child, but
+    // 12 is not relaxed. The pool must be rejected whichever of the two the
+    // loader reaches first.
+    const auto relaxed_parent_first = GENERATE(false, true);
+
+    json_t data;
+    data["value0"]["B"]      = 5;
+    data["value0"]["BL"]     = 1;
+    data["value0"]["leaves"] = {
+        {1, {6}},
+        {2, {0, 1}},
+        {3, {2, 3}},
+    };
+    data["value0"]["inners"] = {
+        // Both leaves are full, so node 10 passes the checks of verify_tree
+        // for a non-relaxed node as well.
+        {10, {{"children", {2, 3}}, {"relaxed", true}}},
+        {11, {{"children", {10}}, {"relaxed", true}}},
+        {12, {{"children", {10}}, {"relaxed", false}}},
+        {0,
+         {{"children", relaxed_parent_first ? json_t{11, 12} : json_t{12, 11}},
+          {"relaxed", true}}},
+    };
+    data["value0"]["vectors"] = {
+        {
+            {"root", 0},
+            {"tail", 1},
+        },
+    };
+
+    REQUIRE_THROWS_AS(load_flex_vec(data.dump(), 0),
+                      immer::persist::rbts::relaxed_node_not_allowed_exception);
+}
+
 TEST_CASE("Print shift calculation", "[.print_shift]")
 {
     // It starts with BL, which is 1.

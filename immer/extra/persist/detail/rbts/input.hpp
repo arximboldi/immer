@@ -242,10 +242,6 @@ private:
             throw pool_has_cycles{id};
         }
 
-        if (auto* p = inners_.find(id)) {
-            return *p;
-        }
-
         auto* node_info = pool_.inners.find(id);
         if (!node_info) {
             throw invalid_node_id{id};
@@ -263,13 +259,19 @@ private:
         // Pretend it's a strict node.
         const bool is_relaxed = node_info->relaxed && n > 0;
 
+        // The same node can be referenced by a relaxed and by a non-relaxed
+        // parent, so this is checked before looking into the cache.
+        if (is_relaxed && !relaxed_allowed) {
+            throw relaxed_node_not_allowed_exception{id};
+        }
+
+        if (auto* p = inners_.find(id)) {
+            return *p;
+        }
+
         if (!is_relaxed) {
             // Children of a non-relaxed node are not allowed to be relaxed.
             relaxed_allowed = false;
-        }
-
-        if (is_relaxed && !relaxed_allowed) {
-            throw relaxed_node_not_allowed_exception{id};
         }
 
         /**
