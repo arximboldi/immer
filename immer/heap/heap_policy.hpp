@@ -78,7 +78,7 @@ struct enable_optimized_heap_policy
  *   kind of synchronization and is very fast.  When the thread
  *   finishes, its contents are returned to the next free list.
  *
- * - A global free list using lock-free access via atomics.
+ * - A global free list protected by a spinlock.
  *
  * @tparam Heap Heap to be used when the free list is empty.
  *

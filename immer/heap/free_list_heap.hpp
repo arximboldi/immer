@@ -8,7 +8,8 @@
 
 #pragma once
 
-#include <atomic>
+#include <immer/lock/spinlock_policy.hpp>
+
 #include <cassert>
 #include <cstddef>
 
@@ -39,16 +40,18 @@ struct free_list_heap : Base
     {
         assert(size <= Size);
 
-        node_t* n;
-        do {
-            n = head().data;
-            if (!n) {
-                auto p = base_t::allocate(Size);
-                return p;
+        auto& h = head();
+        {
+            // A popped block can immediately be overwritten by its owner.
+            // Keep the link read and the removal under the same lock.
+            spinlock_policy::scoped_lock lock{h.lock};
+            if (auto n = h.data) {
+                h.data = n->next;
+                --h.count;
+                return n;
             }
-        } while (!head().data.compare_exchange_weak(n, n->next));
-        head().count.fetch_sub(1u, std::memory_order_relaxed);
-        return n;
+        }
+        return base_t::allocate(Size);
     }
 
     template <typename... Tags>
@@ -56,29 +59,31 @@ struct free_list_heap : Base
     {
         assert(size <= Size);
 
-        // we use relaxed, because we are fine with temporarily having
-        // a few more/less buffers in free list
-        if (head().count.load(std::memory_order_relaxed) >= Limit) {
-            base_t::deallocate(Size, data);
-        } else {
-            auto n = static_cast<node_t*>(data);
-            do {
-                n->next = head().data;
-            } while (!head().data.compare_exchange_weak(n->next, n));
-            head().count.fetch_add(1u, std::memory_order_relaxed);
+        auto& h = head();
+        {
+            spinlock_policy::scoped_lock lock{h.lock};
+            if (h.count < Limit) {
+                auto n  = static_cast<node_t*>(data);
+                n->next = h.data;
+                h.data  = n;
+                ++h.count;
+                return;
+            }
         }
+        base_t::deallocate(Size, data);
     }
 
 private:
     struct head_t
     {
-        std::atomic<node_t*> data;
-        std::atomic<std::size_t> count;
+        spinlock_policy lock;
+        node_t* data      = nullptr;
+        std::size_t count = 0;
     };
 
     static head_t& head()
     {
-        static head_t head_{{nullptr}, {0}};
+        static head_t head_;
         return head_;
     }
 };
