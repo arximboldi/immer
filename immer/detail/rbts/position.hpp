@@ -996,7 +996,7 @@ struct regular_sub_pos
     {
         assert(shift_ >= BL);
         auto child   = node_->inner()[0];
-        auto is_full = size_ >= branches<BL>;
+        auto is_full = size_ >= (size_t{1} << shift_);
         return is_full ? make_full_pos(child, shift_ - B).visit(v, args...)
                        : make_regular_sub_pos(child, shift_ - B, size_)
                              .visit(v, args...);
