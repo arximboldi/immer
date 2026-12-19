@@ -92,7 +92,7 @@ public:
             throw invalid_node_id{root_id};
         }
 
-        auto [root, values] = nodes_.load_inner(root_id);
+        auto [root, values] = nodes_.load_inner(root_id, 0);
 
         if constexpr (enable_incompatible_hash_mode) {
             if (auto* p = loaded_.find(root_id)) {
