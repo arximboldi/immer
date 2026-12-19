@@ -774,6 +774,37 @@ TEST_CASE("Test modifying nodes with collisions")
         node["values"] = {"15", "16", "17", "14", "13", "12", "11"};
         REQUIRE(load_set(set_id) == expected_set.erase("18"));
     }
+    SECTION("A collision node with 1 value")
+    {
+        data["value0"][18]["values"] = {"11"};
+        REQUIRE_THROWS_AS(
+            load_set(set_id),
+            immer::persist::champ::child_node_too_small_exception);
+    }
+    SECTION("An inner child node with 1 value")
+    {
+        auto& node = data["value0"][1];
+        // The pool stores the bitmaps big-endian.
+        REQUIRE(node["datamap"] == 536875008); // bits 5 and 20
+        node["values"]  = {"25"};
+        node["datamap"] = 536870912; // bit 5
+        REQUIRE_THROWS_AS(
+            load_set(set_id),
+            immer::persist::champ::child_node_too_small_exception);
+    }
+    SECTION("A value and a child at the same index")
+    {
+        // Node 1 is the child at bit 4 of node 0 and holds "25". Put "25" at
+        // bit 4 of node 0 too: the lookup of "25" finds the copy in node 1.
+        auto& node = data["value0"][0];
+        REQUIRE(node["datamap"] == 2898085);
+        node["values"] = {
+            "25", "8", "27", "6", "29", "2", "0", "1", "7", "20", "4"};
+        node["datamap"] = 271333541; // bit 4 added, big-endian
+        REQUIRE_THROWS_AS(
+            load_set(set_id),
+            immer::persist::champ::nodemap_datamap_overlap_exception);
+    }
 }
 
 namespace {
