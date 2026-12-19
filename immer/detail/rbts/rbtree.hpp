@@ -15,6 +15,7 @@
 #include <immer/detail/type_traits.hpp>
 
 #include <cassert>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <stdexcept>
@@ -37,8 +38,11 @@ struct rbtree
 
     constexpr static size_t max_size()
     {
-        auto S = sizeof(size_t) * 8;
-        return (size_t{1} << BL) * ipow(size_t{1} << B, (S - BL) / B);
+        auto S    = sizeof(size_t) * 8;
+        auto used = BL + (S - BL) / B * B;
+        // With used == S, the capacity is 2^S, which does not fit in size_t.
+        return used < S ? size_t{1} << used
+                        : std::numeric_limits<size_t>::max();
     }
 
     static node_t* empty_root() noexcept

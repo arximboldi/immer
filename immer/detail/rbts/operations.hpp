@@ -689,7 +689,15 @@ struct push_tail_mut_visitor
 
         if (new_idx >= branches<B>)
             return nullptr;
-        else if (idx == new_idx) {
+
+        // Copy the size table before the child changes: the copy can throw,
+        // and no code undoes the change of the child. After a copy, only other
+        // versions hold the old table, and one of them can free it. So pos
+        // reads the copy.
+        if (mutate)
+            pos.relaxed_ = node->ensure_mutable_relaxed_n(e, pos.count());
+
+        if (idx == new_idx) {
             new_child =
                 mutate ? pos.last_oh_csh(this_t{}, idx, children, e, tail, ts)
                        : pos.last_oh_csh(
@@ -922,6 +930,12 @@ struct slice_right_mut_visitor
             return res;
         } else {
             using std::get;
+            // Copy the size table before the child changes: the copy can
+            // throw, and no code undoes the change of the child. After a copy,
+            // only other versions hold the old table, and one of them can free
+            // it. So pos reads the copy.
+            if (mutate)
+                pos.relaxed_ = node->ensure_mutable_relaxed_n(e, pos.count());
             auto subs =
                 mutate ? pos.towards_oh(no_collapse_t{}, last, idx, e)
                        : pos.towards_oh(no_collapse_no_mut_t{}, last, idx, e);

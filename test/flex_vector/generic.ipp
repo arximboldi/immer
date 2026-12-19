@@ -642,3 +642,107 @@ TEST_CASE("exception safety relaxed")
         IMMER_TRACE_E(d.happenings);
     }
 }
+
+TEST_CASE("exception safety relaxed move")
+{
+    IMMER_GC_TEST_GUARD;
+    using dadaist_vector_t =
+        typename dadaist_wrapper<FLEX_VECTOR_T<unsigned>>::type;
+    constexpr auto n = 100u;
+
+    // w shares the root's size table with v, but not the root itself.
+
+    SECTION("push back")
+    {
+        auto d = dadaism{};
+        for (auto done = 0u; done < n;) {
+            auto v = make_test_flex_vector_front<dadaist_vector_t>(0, n);
+            auto w = v.update(0, [](auto x) { return x; });
+            auto s = d.next();
+            try {
+                v = std::move(v).push_back({n});
+                CHECK_VECTOR_EQUALS(v, boost::irange(0u, n + 1));
+                ++done;
+            } catch (dada_error) {
+                CHECK_VECTOR_EQUALS(v, boost::irange(0u, n));
+            }
+            CHECK_VECTOR_EQUALS(w, boost::irange(0u, n));
+        }
+        CHECK(d.happenings > 0);
+        IMMER_TRACE_E(d.happenings);
+    }
+
+    SECTION("take")
+    {
+        auto d = dadaism{};
+        for (auto i = 0u; i < n;) {
+            auto v = make_test_flex_vector_front<dadaist_vector_t>(0, n);
+            auto w = v.update(0, [](auto x) { return x; });
+            auto s = d.next();
+            try {
+                v = std::move(v).take(i);
+                CHECK_VECTOR_EQUALS(v, boost::irange(0u, i++));
+            } catch (dada_error) {
+                CHECK_VECTOR_EQUALS(v, boost::irange(0u, n));
+            }
+            CHECK_VECTOR_EQUALS(w, boost::irange(0u, n));
+        }
+        CHECK(d.happenings > 0);
+        IMMER_TRACE_E(d.happenings);
+    }
+}
+
+// The gc builds never destroy elements, so the long strings would leak.
+#if !IMMER_IS_GC_TEST
+TEST_CASE("exception safety concat move")
+{
+    using dadaist_vector_t =
+        typename dadaist_wrapper<FLEX_VECTOR_T<std::string>>::type;
+    constexpr auto m = std::size_t{1} << dadaist_vector_t::bits_leaf;
+
+    // Long strings own heap memory, so a sanitizer sees an element that is
+    // destroyed twice or never.
+    auto value = [](std::size_t i) {
+        return std::string(32, 'x') + std::to_string(i);
+    };
+    auto make = [&](std::size_t first, std::size_t last) {
+        auto v = dadaist_vector_t{};
+        for (auto i = first; i < last; ++i)
+            v = std::move(v).push_back(value(i));
+        return v;
+    };
+    auto check =
+        [&](const dadaist_vector_t& v, std::size_t first, std::size_t last) {
+            REQUIRE(v.size() == last - first);
+            for (auto i = first; i < last; ++i)
+                CHECK(v[i - first].value == value(i));
+        };
+
+    // The sizes include each case where the right side is only a tail.
+    auto d = dadaism{};
+    for (auto ln = std::size_t{1}; ln < 2 * m + 4; ++ln)
+        for (auto rn = std::size_t{1}; rn <= m + 4; ++rn) {
+            auto l = make(0, ln);
+            auto r = make(ln, ln + rn);
+            // i < 2: rhs shares its tail with r, so the concat copies the
+            // elements of the tail. i == 2: rhs owns its tail, so the concat
+            // moves them.
+            for (auto i = 0; i < 3;) {
+                auto lhs = l;
+                auto rhs = i < 2 ? r : make(ln, ln + rn);
+                auto s   = d.next();
+                try {
+                    auto v = i == 0 ? std::move(lhs) + rhs
+                                    : std::move(lhs) + std::move(rhs);
+                    check(v, 0, ln + rn);
+                    ++i;
+                } catch (dada_error) {
+                }
+                check(l, 0, ln);
+                check(r, ln, ln + rn);
+            }
+        }
+    CHECK(d.happenings > 0);
+    IMMER_TRACE_E(d.happenings);
+}
+#endif

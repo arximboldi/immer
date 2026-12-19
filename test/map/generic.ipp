@@ -639,6 +639,41 @@ TEST_CASE("exception safety")
     }
 }
 
+// The gc builds never destroy elements, so the long strings would leak.
+#if !IMMER_IS_GC_TEST
+TEST_CASE("update move of a new key whose fn throws")
+{
+    // The hashes of "a" and "b" have the same low 12 bits, so the entry of
+    // "b" goes into a new node together with the entry of "a".
+    struct hash_t
+    {
+        std::size_t operator()(const std::string& x) const
+        {
+            return x == "a" ? 0 : std::size_t{1} << 12;
+        }
+    };
+    const auto value = std::string(40, 'x');
+    auto v = MAP_T<std::string, std::string, hash_t>{}.set("a", value);
+    try {
+        // fn throws on the default value only. When fn always throws, GCC
+        // reports infinite recursion in do_update.
+        v = std::move(v).update("b", [](auto&& x) -> std::string {
+            if (x.empty())
+                throw 42;
+            return x;
+        });
+    } catch (int) {
+    }
+    CHECK(v.size() == 1);
+    CHECK(v.count("a") == 1);
+    CHECK(v.count("b") == 0);
+    for (auto& kv : v) {
+        CHECK(kv.first == "a");
+        CHECK(kv.second == value);
+    }
+}
+#endif
+
 namespace {
 struct KeyType
 {
