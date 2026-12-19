@@ -144,10 +144,18 @@ public:
         const auto values     = get_values(node_info.values.data);
 
         const auto n = values.size();
-        auto node    = node_ptr{node_t::make_collision_n(n),
-                             [](auto* ptr) { node_t::delete_collision(ptr); }};
-        immer::detail::uninitialized_copy(
-            values.begin(), values.end(), node.get()->collisions());
+        auto* raw    = node_t::make_collision_n(n);
+        // The deleter of node_ptr destroys n values, so node_ptr takes the
+        // node only after all n values are copied.
+        try {
+            immer::detail::uninitialized_copy(
+                values.begin(), values.end(), raw->collisions());
+        } catch (...) {
+            node_t::deallocate_collision(raw, n);
+            throw;
+        }
+        auto node =
+            node_ptr{raw, [](auto* ptr) { node_t::delete_collision(ptr); }};
         auto result = std::make_pair(std::move(node), values_t{values});
         collisions_ = std::move(collisions_).set(id, result);
         return result;
@@ -238,19 +246,27 @@ public:
             }
         };
 
-        auto inner =
-            node_ptr{node_t::make_inner_n(children_count, values_count),
-                     [delete_children](auto* ptr) {
-                         node_t::delete_inner(ptr);
-                         delete_children();
-                     }};
-        inner.get()->impl.d.data.inner.nodemap = node_info.nodemap;
-        inner.get()->impl.d.data.inner.datamap = node_info.datamap;
+        auto* raw = node_t::make_inner_n(children_count, values_count);
+        raw->impl.d.data.inner.nodemap = node_info.nodemap;
+        raw->impl.d.data.inner.datamap = node_info.datamap;
 
-        // Values
+        // Values. The deleter of node_ptr destroys the values, so node_ptr
+        // takes the node only after all values are copied.
         if (values_count) {
-            immer::detail::uninitialized_copy(
-                node_values.begin(), node_values.end(), inner.get()->values());
+            try {
+                immer::detail::uninitialized_copy(
+                    node_values.begin(), node_values.end(), raw->values());
+            } catch (...) {
+                node_t::deallocate_inner(raw, children_count, values_count);
+                delete_children();
+                throw;
+            }
+        }
+        auto inner = node_ptr{raw, [delete_children](auto* ptr) {
+                                  node_t::delete_inner(ptr);
+                                  delete_children();
+                              }};
+        if (values_count) {
             values = std::move(values).push_back(node_values);
         }
 
