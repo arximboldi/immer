@@ -364,6 +364,22 @@ TEST_CASE("equals bugs")
             }
         }
     }
+    {
+        // Equal elements, but a different number of them in the tail.
+        using vektor_t = FLEX_VECTOR_T<unsigned>;
+        const auto n   = 3u * (1u << vektor_t::bits_leaf) + 2u;
+        for (auto i = 1u; i < n; ++i) {
+            auto v = make_test_flex_vector(0, i + 1).drop(1);
+            auto w = make_test_flex_vector(1, i + 1);
+            CHECK(v == w);
+            CHECK(w == v);
+            for (auto j = 0u; j < i; ++j) {
+                auto wj = w.set(j, 0u);
+                CHECK(v != wj);
+                CHECK(wj != v);
+            }
+        }
+    }
 }
 
 TEST_CASE("take relaxed")
