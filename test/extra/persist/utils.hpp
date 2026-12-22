@@ -126,6 +126,57 @@ struct new_type
     }
 };
 
+struct copy_error
+{};
+
+/**
+ * Its copy throws copy_error when copies_left drops to 0. A long value owns
+ * heap memory, so a sanitizer sees a value that is destroyed twice.
+ */
+struct copy_throws
+{
+    static inline int copies_left = 0;
+
+    std::string value;
+
+    explicit copy_throws(std::string value_)
+        : value{std::move(value_)}
+    {
+    }
+
+    copy_throws(const copy_throws& other)
+        : value{other.value}
+    {
+        if (copies_left > 0 && --copies_left == 0) {
+            throw copy_error{};
+        }
+    }
+
+    copy_throws& operator=(const copy_throws&) = default;
+
+    friend bool operator==(const copy_throws& left, const copy_throws& right)
+    {
+        return left.value == right.value;
+    }
+
+    friend bool operator!=(const copy_throws& left, const copy_throws& right)
+    {
+        return !(left == right);
+    }
+};
+
+/**
+ * Values that differ only in the last character have the same hash, so a set
+ * of them has collision nodes.
+ */
+struct copy_throws_hash
+{
+    std::size_t operator()(const copy_throws& x) const
+    {
+        return std::hash<std::string>{}(x.value.substr(0, x.value.size() - 1));
+    }
+};
+
 inline auto convert_old_type_impl(const old_type& val)
 {
     return new_type{
