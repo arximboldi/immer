@@ -44,7 +44,7 @@
         assert((#expr, false));                                                \
         std::terminate();                                                      \
     } while (false)
-#define IMMER_RETHROW
+#define IMMER_RETHROW IMMER_UNREACHABLE
 #else
 #define IMMER_TRY try
 #define IMMER_CATCH(expr) catch (expr)
