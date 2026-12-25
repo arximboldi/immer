@@ -12,8 +12,12 @@
 #include <immer/heap/malloc_heap.hpp>
 #include <immer/heap/thread_local_free_list_heap.hpp>
 
+#include <array>
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <numeric>
+#include <set>
+#include <thread>
 
 void do_stuff_to(void* buf, std::size_t size)
 {
@@ -86,6 +90,37 @@ void test_free_list_heap()
 TEST_CASE("free list")
 {
     test_free_list_heap<immer::free_list_heap<42u, 2, immer::malloc_heap>>();
+}
+
+TEST_CASE("concurrent free list reuse")
+{
+    using heap = immer::free_list_heap<42u, 4, immer::cpp_heap>;
+
+    std::array<void*, 4> blocks;
+    std::array<std::thread, 4> workers;
+    for (auto& block : blocks)
+        block = heap::allocate(42u);
+    const auto original = std::set<void*>{blocks.begin(), blocks.end()};
+
+    std::atomic<unsigned> ready{0};
+    for (auto i = 0u; i < workers.size(); ++i) {
+        workers[i] = std::thread{[&, i] {
+            ++ready;
+            while (ready.load() < workers.size())
+                std::this_thread::yield();
+            for (auto j = 0u; j < 1000; ++j) {
+                heap::deallocate(42u, blocks[i]);
+                blocks[i] = heap::allocate(42u);
+            }
+        }};
+    }
+    for (auto& worker : workers)
+        worker.join();
+
+    const auto recovered = std::set<void*>{blocks.begin(), blocks.end()};
+    CHECK(recovered == original);
+    for (auto block : blocks)
+        heap::deallocate(42u, block);
 }
 
 TEST_CASE("thread local free list")
