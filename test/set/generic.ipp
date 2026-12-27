@@ -20,6 +20,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstring>
+#include <new>
 #include <random>
 #include <unordered_set>
 
@@ -488,6 +490,20 @@ TEST_CASE("iterator")
         for (const auto& x : s)
             CHECK(seen.insert(x).second);
         CHECK(seen.size() == s.size());
+    }
+
+    SECTION("copy of a default initialized iterator")
+    {
+        // The storage is filled first so that the members of the iterator are
+        // not zero by chance.
+        using iterator_t = SET_T<unsigned>::iterator;
+        alignas(iterator_t) char storage[sizeof(iterator_t)];
+        std::memset(storage, 0x7f, sizeof(storage));
+        auto it = new (static_cast<void*>(storage)) iterator_t;
+        CHECK(*it == iterator_t{});
+        auto copy = *it;
+        CHECK(copy == *it);
+        it->~iterator_t();
     }
 }
 
