@@ -672,6 +672,104 @@ TEST_CASE("update move of a new key whose fn throws")
         CHECK(kv.second == value);
     }
 }
+
+namespace {
+// Counts how many times an instance is destroyed, and throws from the copy
+// constructor once it has made copies_left copies.
+struct lifetime_probe
+{
+    static int live;
+    static int destroyed_twice;
+    static int copies_left; // -1 never throws
+
+    int v      = 0;
+    bool valid = true;
+
+    lifetime_probe(int x = 0)
+        : v{x}
+    {
+        ++live;
+    }
+    lifetime_probe(lifetime_probe&& x) noexcept
+        : v{x.v}
+    {
+        ++live;
+    }
+    lifetime_probe& operator=(lifetime_probe&& x) noexcept
+    {
+        v = x.v;
+        return *this;
+    }
+    lifetime_probe(const lifetime_probe& x)
+    {
+        if (copies_left == 0)
+            throw 42;
+        if (copies_left > 0)
+            --copies_left;
+        v = x.v;
+        ++live;
+    }
+    lifetime_probe& operator=(const lifetime_probe& x)
+    {
+        if (copies_left == 0)
+            throw 42;
+        if (copies_left > 0)
+            --copies_left;
+        v = x.v;
+        return *this;
+    }
+    ~lifetime_probe()
+    {
+        // A second run of the destructor would free the same memory twice
+        // for a value that owns any; count it instead of crashing.
+        if (!valid) {
+            ++destroyed_twice;
+            return;
+        }
+        valid = false;
+        --live;
+    }
+};
+
+int lifetime_probe::live            = 0;
+int lifetime_probe::destroyed_twice = 0;
+int lifetime_probe::copies_left     = -1;
+} // namespace
+
+TEST_CASE("set over a value of a collision node whose copy throws")
+{
+    // Every key has the same hash, so all of the entries sit in one
+    // collision node.
+    struct hash_t
+    {
+        std::size_t operator()(int) const { return 0; }
+    };
+
+    auto v = MAP_T<int, lifetime_probe, hash_t>{}
+                 .set(1, lifetime_probe{1})
+                 .set(2, lifetime_probe{2})
+                 .set(3, lifetime_probe{3});
+    const auto live = lifetime_probe::live;
+
+    // The new value goes in first, then the entries that sit before the one
+    // it replaces, then the ones that sit after it. Let the last copy throw.
+    lifetime_probe::copies_left = 1;
+    auto threw                  = false;
+    try {
+        v = v.set(2, lifetime_probe{99});
+    } catch (int) {
+        threw = true;
+    }
+    lifetime_probe::copies_left = -1;
+
+    CHECK(threw);
+    CHECK(lifetime_probe::destroyed_twice == 0);
+    CHECK(lifetime_probe::live == live);
+    CHECK(v.size() == 3);
+    CHECK(v.at(1).v == 1);
+    CHECK(v.at(2).v == 2);
+    CHECK(v.at(3).v == 3);
+}
 #endif
 
 namespace {
