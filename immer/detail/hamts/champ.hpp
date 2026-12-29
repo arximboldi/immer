@@ -1361,8 +1361,7 @@ struct champ
                         if (mutate) {
                             auto r = new (store)
                                 T{std::move(node->collisions()[cur == fst])};
-                            node_t::delete_collision(node);
-                            return sub_result_mut{r, true};
+                            return sub_result_mut{r, true, false};
                         } else {
                             return sub_result_mut{fst + (cur == fst), false};
                         }
@@ -1391,32 +1390,35 @@ struct champ
                 case sub_result::singleton:
                     if (node->datamap() == 0 && node->children_count() == 1 &&
                         shift > 0) {
-                        if (mutate) {
-                            node_t::delete_inner(node);
-                            if (!result.mutated && child->dec())
-                                node_t::delete_deep_shift(child, shift + B);
-                        }
-                        return {result.data.singleton, result.owned, mutate};
+                        return {result.data.singleton, result.owned, false};
                     } else {
-                        auto r =
-                            mutate ? node_t::move_inner_replace_inline(
-                                         e,
-                                         node,
-                                         bit,
-                                         offset,
-                                         result.owned
-                                             ? std::move(*result.data.singleton)
-                                             : *result.data.singleton)
-                                   : node_t::copy_inner_replace_inline(
-                                         node,
-                                         bit,
-                                         offset,
-                                         *result.data.singleton);
-                        if (result.owned)
-                            detail::destroy_at(result.data.singleton);
-                        if (!result.mutated && mutate && child->dec())
-                            node_t::delete_deep_shift(child, shift + B);
-                        return {node_t::owned_values(r, e), mutate};
+                        IMMER_TRY {
+                            auto r = mutate
+                                         ? node_t::move_inner_replace_inline(
+                                               e,
+                                               node,
+                                               bit,
+                                               offset,
+                                               result.owned
+                                                   ? std::move(
+                                                         *result.data.singleton)
+                                                   : *result.data.singleton)
+                                         : node_t::copy_inner_replace_inline(
+                                               node,
+                                               bit,
+                                               offset,
+                                               *result.data.singleton);
+                            if (result.owned)
+                                detail::destroy_at(result.data.singleton);
+                            if (!result.mutated && mutate && child->dec())
+                                node_t::delete_deep_shift(child, shift + B);
+                            return {node_t::owned_values(r, e), mutate};
+                        }
+                        IMMER_CATCH (...) {
+                            if (result.owned)
+                                detail::destroy_at(result.data.singleton);
+                            IMMER_RETHROW;
+                        }
                     }
                 case sub_result::tree:
                     if (mutate) {
@@ -1454,8 +1456,7 @@ struct champ
                             if (mutate_values) {
                                 auto r = new (store)
                                     T{std::move(node->values()[!offset])};
-                                node_t::delete_inner(node);
-                                return {r, true};
+                                return {r, true, false};
                             } else {
                                 return {node->values() + !offset, false};
                             }
