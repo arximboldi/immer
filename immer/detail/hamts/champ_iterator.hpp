@@ -65,9 +65,10 @@ struct champ_iterator
 private:
     friend iterator_core_access;
 
-    T* cur_;
-    T* end_;
-    count_t depth_;
+    T* cur_        = nullptr;
+    T* end_        = nullptr;
+    count_t depth_ = 0;
+
     node_t* const* path_[max_depth<hash_t, B> + 1] = {
         0,
     };
